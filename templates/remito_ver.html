@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block cuerpo %}
+<style>@media print{header.top,.no-print{display:none!important}.card{box-shadow:none!important;border:0!important}}</style>
+<div class="card hoja">
+  <div class="row no-print"><a class="btn" href="{{ url_for('remitos') }}">← Remitos</a>
+    {% if not r.factura_id %}<a class="btn" href="{{ url_for('remito_form', rid=r.id) }}">Editar</a>
+    {% if hay_fact %}<button class="btn pri" id="rm-fact" type="button">Facturar este remito</button>{% endif %}{% endif %}
+    <button class="btn" onclick="print()">Imprimir / PDF</button>
+    {% if not r.factura_id %}<button class="btn bad der" id="rm-borrar" type="button">Eliminar</button>{% endif %}</div>
+  {% if fac %}<div class="msg ok no-print">Facturado: <a href="{{ url_for('factura_ver', fid=fac.id) }}">{{ TIPOS[fac.tipo_cbte] }} {{ '%04d' % fac.pto_vta }}-{{ '%08d' % fac.numero }}</a></div>
+  {% elif r.factura_id %}<div class="msg ok no-print">Este remito ya fue facturado.</div>{% endif %}
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-top:14px">
+    <div>{% if logo %}<img src="{{ logo }}" alt="" style="max-height:90px;max-width:200px;display:block">{% else %}<b style="font-size:20px">{{ marca.nombre }}</b>{% endif %}</div>
+    <div style="text-align:right">{{ fmt_fecha(r.fecha) }}<div style="font-weight:700;font-size:18px">REMITO N° {{ '%04d' % r.id }}</div></div></div>
+  <div style="text-align:center;margin:22px 0 14px"><div style="font-size:12px;font-weight:700">DOCUMENTO NO VÁLIDO COMO FACTURA</div></div>
+  <p style="margin:0 0 4px">Cliente: <b>{{ r.cliente_nombre }}</b></p>
+  {% if cli %}<p class="mut" style="margin:0 0 14px">{% if cli.cuit %}CUIT {{ cli.cuit }}{% elif cli.dni %}DNI {{ cli.dni }}{% endif %}{% if cli.domicilio %} · {{ cli.domicilio }}{% endif %}{% if cli.telefono %} · Tel. {{ cli.telefono }}{% endif %}</p>{% endif %}
+  <div class="tabla-wrap"><table><thead><tr><th>Descripción</th><th style="text-align:right">Cant.</th><th style="text-align:right">Precio unit.</th>{% if r.con_iva %}<th style="text-align:right">IVA</th>{% endif %}<th style="text-align:right">Subtotal</th></tr></thead><tbody>
+    {% for i in items %}<tr><td>{{ i.descripcion }}</td><td style="text-align:right">{{ ('%g' % i.cantidad)|replace('.', ',') }}</td><td style="text-align:right">$ {{ i.precio|monto_input }}</td>{% if r.con_iva %}<td style="text-align:right">{{ ('%g' % i.iva)|replace('.', ',') }}%</td>{% endif %}<td style="text-align:right">$ {{ i.total|monto_input }}</td></tr>{% endfor %}</tbody></table></div>
+  <div style="text-align:right;line-height:1.8;margin-top:12px">
+    {% if r.con_iva %}<div>Subtotal sin IVA: <b>$ {{ r.neto|monto_input }}</b></div><div>IVA 10,5%: <b>$ {{ r.iva105|monto_input }}</b></div><div>IVA 21%: <b>$ {{ r.iva21|monto_input }}</b></div>{% endif %}
+    <div style="font-size:20px;font-weight:700">TOTAL{% if r.con_iva %} (IVA incluido){% endif %}: $ {{ r.total|monto_input }}</div></div>
+  {% if r.nota %}<p>{{ r.nota }}</p>{% endif %}
+  <div style="display:flex;justify-content:space-between;margin-top:70px"><span style="border-top:1px solid #000;padding-top:4px;width:40%;text-align:center">Firma y aclaración</span><span style="border-top:1px solid #000;padding-top:4px;width:30%;text-align:center">Fecha de recepción</span></div>
+</div>
+{% endblock %}
+{% block js %}<script>
+document.getElementById('rm-borrar')?.addEventListener('click', async () => {
+  if (!await confirmar('¿Eliminar el remito N° {{ '%04d' % r.id }}? Esto no se puede deshacer.')) return;
+  const j = await apiCodigo('/api/remito/{{ r.id }}/eliminar', {});
+  if (j.ok) location = '/remitos'; else if (!j.cancelado) aviso(j.error);
+});
+document.getElementById('rm-fact')?.addEventListener('click', async () => {
+  const j = await api('/api/remitos/facturar', {ids: [{{ r.id }}]}); if (j.ok) location = j.url; else aviso(j.error);
+});
+</script>{% endblock %}

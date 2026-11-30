@@ -633,7 +633,14 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             return render_template("facturacion/elegir_cuenta.html", cliente=cliente, cuentas=[publico(c) for c in todas])
         tipo = tipo_comprobante(cuenta["condicion_iva"], cliente["condicion_iva"])
         doc_tipo, doc_nro = doc_del_cliente(cliente)
-        return render_template("facturacion/nueva.html", cliente=cliente, cuenta=publico(cuenta), tipo=tipo, TIPOS=TIPOS_CBTE, CONCEPTOS=CONCEPTOS,
+        prefill, rem_ids = [], []
+        pedidos = [int(x) for x in (request.args.get("remitos") or "").split(",") if x.strip().isdigit()]
+        if pedidos and "remitos" in g.modulos:           # factura armada con los renglones de uno o varios remitos del mismo cliente
+            with db() as con:
+                for r in con.execute(f"SELECT * FROM remitos WHERE id IN ({','.join('?' * len(pedidos))}) AND cliente_id=? AND factura_id IS NULL ORDER BY id", (*pedidos, cliente["id"])):
+                    rem_ids.append(r["id"])
+                    prefill += [{"descripcion": i["descripcion"], "cantidad": i["cantidad"], "precio": i["precio"], "iva": i["iva"]} for i in json.loads(r["items"])]
+        return render_template("facturacion/nueva.html", prefill=prefill, rem_ids=rem_ids, cliente=cliente, cuenta=publico(cuenta), tipo=tipo, TIPOS=TIPOS_CBTE, CONCEPTOS=CONCEPTOS,
                                doc_tipo=doc_tipo, doc_nro=doc_nro, hoy=core.ahora()[:10], ri=cuenta["condicion_iva"] == "Responsable Inscripto",
                                cuentas_total=len(todas), ALICUOTAS=sorted(ALICUOTAS))
 
@@ -696,6 +703,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                  doc_tipo, doc_nro, cli["condicion_iva"], (cli["domicilio"] or ""), tipo, int(c["punto_venta"]), res["numero"], concepto,
                  json.dumps(lineas), neto, iva, total, res["cae"], res["cae_vto"], res["observaciones"], c["ambiente"], (d.get("forma_pago") or "").strip(),
                  secrets.token_urlsafe(16), *(x.strftime("%Y-%m-%d") if serv else None for x in (serv or (None, None, None))))).lastrowid
+            rem = [int(x) for x in d.get("remitos") or [] if str(x).isdigit()]
+            if rem and "remitos" in g.modulos:
+                con.execute(f"UPDATE remitos SET factura_id=? WHERE id IN ({','.join('?' * len(rem))}) AND cliente_id=? AND factura_id IS NULL", (fid, *rem, cli["id"]))
         return jsonify(ok=True, id=fid)
 
     def asegurar_token(con, tabla, fila):

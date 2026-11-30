@@ -16,6 +16,7 @@ import ventas
 import facturacion
 import cuentacorriente
 import garantias
+import remitos
 from core import (ESTADOS, ESTADOS_FINALES, E_NUEVO, E_PENDIENTE, E_LISTO, E_RETIRADO, E_SCRAP, E_COMPRADO,
                   fmt_fecha, fmt_monto, parse_monto, saldo_a_abonar, texto_equipo, telefono_whatsapp)
 
@@ -95,6 +96,7 @@ def antes():
                 facturacion.crear_tablas(_c)
                 cuentacorriente.crear_tablas(_c)
                 garantias.crear_tablas(_c)
+                remitos.crear_tablas(_c)
             if core.ajustes(g.cuenta["id"])["modo_texto"] == "mayusculas":      # tipos y marcas ya cargados, en mayúsculas
                 with core.conectar(g.cuenta["id"]) as _c:
                     _c.execute("UPDATE equipos SET tipo=UPPER(tipo), marca=UPPER(marca) WHERE tipo<>UPPER(tipo) OR marca<>UPPER(marca)")
@@ -1487,6 +1489,7 @@ def admin_accion(cid, accion):
 stock.registrar(app, login_requerido, modulo_requerido, db, U, error)
 cuentacorriente.registrar(app, login_requerido, modulo_requerido, db, U, error)
 garantias.registrar(app, login_requerido, modulo_requerido, db, U, error)
+remitos.registrar(app, login_requerido, modulo_requerido, db, U, error)
 ventas.registrar(app, login_requerido, modulo_requerido, db, error)
 facturacion.registrar(app, login_requerido, modulo_requerido, db, U, error)
 

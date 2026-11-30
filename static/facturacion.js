@@ -8,7 +8,7 @@ function renglon(d) {
   const tr = document.createElement('tr');
   tr.innerHTML = `<td><input class="r-desc mayus" value="${esc(d.descripcion || '')}"></td><td><input class="r-cant" inputmode="decimal" value="${d.cantidad || 1}"></td>
     <td><input class="r-precio moneda" inputmode="decimal" value="${d.precio || ''}"></td>
-    ${FACT.ri ? `<td><select class="r-iva">${FACT.alicuotas.map(a => `<option ${a === 21 ? 'selected' : ''}>${String(a).replace('.', ',')}</option>`).join('')}</select></td>` : ''}
+    ${FACT.ri ? `<td><select class="r-iva">${FACT.alicuotas.map(a => `<option ${a === (d.iva === undefined ? 21 : +d.iva) ? 'selected' : ''}>${String(a).replace('.', ',')}</option>`).join('')}</select></td>` : ''}
     <td class="r-sub" style="text-align:right"><b>$ 0</b></td><td><button type="button" class="btn r-quitar" title="Quitar">✕</button></td>`;
   tr.querySelector('.r-quitar').onclick = () => { tr.remove(); totales(); };
   tr.addEventListener('input', totales);
@@ -27,14 +27,14 @@ function leerRenglones() {
 function mostrarErr(t) { const e = $f('#err'); e.textContent = t; e.style.display = t ? 'block' : 'none'; if (t) scrollTo(0, 0); }
 
 if ($f('#f-items')) {
-  if (FACT.edit && FACT.edit.items.length) FACT.edit.items.forEach(i => renglon(i)); else renglon();
+  if (FACT.edit && FACT.edit.items.length) FACT.edit.items.forEach(i => renglon(i)); else if (FACT.prefill && FACT.prefill.length) FACT.prefill.forEach(i => renglon(i)); else renglon();
   $f('#f-mas').onclick = () => renglon();
   $f('#f-concepto')?.addEventListener('change', () => { $f('#f-serv').style.display = $f('#f-concepto').value === '1' ? 'none' : ''; });
   $f('#f-emitir')?.addEventListener('click', async () => {
     mostrarErr('');
     const b = $f('#f-emitir'); b.disabled = true; b.textContent = 'Pidiendo el CAE a AFIP…';
     const j = await api('/api/facturacion/emitir', {cuenta_id: FACT.cuenta_id, cliente_id: FACT.cliente_id, concepto: $f('#f-concepto').value, fecha: $f('#f-fecha').value,
-      serv_desde: $f('#f-desde').value, serv_hasta: $f('#f-hasta').value, vto_pago: $f('#f-vto').value, forma_pago: $f('#f-pago').value, items: leerRenglones()});
+      serv_desde: $f('#f-desde').value, serv_hasta: $f('#f-hasta').value, vto_pago: $f('#f-vto').value, forma_pago: $f('#f-pago').value, items: leerRenglones(), remitos: FACT.remitos || []});
     if (j.ok) { location = '/facturacion/comprobante/' + j.id + '?nuevo=1'; return; }
     b.disabled = false; b.textContent = 'Reintentar'; mostrarErr(j.error);
   });

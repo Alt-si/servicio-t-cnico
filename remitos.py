@@ -1,0 +1,181 @@
+"""Sección Remitos: comprobante de entrega parecido a una factura, vinculado a clientes, con IVA por renglón; se puede facturar (uno o varios del mismo cliente)."""
+import json
+
+from flask import g, jsonify, redirect, render_template, request, url_for, abort
+
+import core
+
+ALICUOTAS = (21.0, 10.5, 0.0)
+
+
+def crear_tablas(con):
+    con.executescript("""
+        CREATE TABLE IF NOT EXISTS remitos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT NOT NULL, cliente_id INTEGER, cliente_nombre TEXT NOT NULL,
+            items TEXT NOT NULL, con_iva INTEGER NOT NULL DEFAULT 1, neto REAL NOT NULL DEFAULT 0, iva105 REAL NOT NULL DEFAULT 0,
+            iva21 REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0, nota TEXT, factura_id INTEGER, creado TEXT);
+        CREATE INDEX IF NOT EXISTS ix_remitos_cliente ON remitos(cliente_id);
+    """)
+
+
+def r2(x):
+    return round(float(x) + 1e-9, 2)
+
+
+def calcular(items):
+    """Los precios son finales (IVA incluido). Devuelve (items con total, neto, iva 10,5, iva 21, total)."""
+    out, bases, ivas = [], {0.0: 0.0, 10.5: 0.0, 21.0: 0.0}, {0.0: 0.0, 10.5: 0.0, 21.0: 0.0}
+    for it in items:
+        total = r2(it["cantidad"] * it["precio"])
+        a = float(it["iva"])
+        base = r2(total / (1 + a / 100))
+        bases[a] += base
+        ivas[a] += r2(total - base)
+        out.append(dict(it, total=total))
+    total = r2(sum(i["total"] for i in out))
+    iva105, iva21 = r2(ivas[10.5]), r2(ivas[21.0])
+    return out, r2(total - iva105 - iva21), iva105, iva21, total
+
+
+def registrar(app, login_requerido, modulo_requerido, db, U, error):
+
+    def leer_items(crudo):
+        items = []
+        for it in crudo or []:
+            desc = " ".join(U(it.get("descripcion")).split())
+            try:
+                cant, precio = core.parse_monto(it.get("cantidad")), core.parse_monto(it.get("precio"))
+                iva = core.parse_monto(it.get("iva")) if it.get("iva") not in (None, "") else 21.0
+            except ValueError:
+                return None
+            if not desc or not cant or cant <= 0 or precio is None or precio <= 0 or float(iva) not in ALICUOTAS:
+                return None
+            items.append({"descripcion": desc, "cantidad": cant, "precio": precio, "iva": float(iva)})
+        return items
+
+    @app.route("/remitos")
+    @login_requerido
+    @modulo_requerido("remitos")
+    def remitos():
+        ver = request.args.get("ver", "pendientes")
+        q = core.sin_acentos((request.args.get("q") or "").strip()).lower()
+        with db() as con:
+            filas = con.execute("SELECT r.*, f.tipo_cbte, f.pto_vta, f.numero FROM remitos r LEFT JOIN facturas f ON f.id=r.factura_id ORDER BY r.id DESC").fetchall() \
+                if "facturacion" in g.modulos else con.execute("SELECT *, NULL tipo_cbte, NULL pto_vta, NULL numero FROM remitos ORDER BY id DESC").fetchall()
+        if ver == "pendientes":
+            filas = [r for r in filas if not r["factura_id"]]
+        elif ver == "facturados":
+            filas = [r for r in filas if r["factura_id"]]
+        if q:
+            filas = [r for r in filas if all(p in core.sin_acentos(f"{r['cliente_nombre']} {r['id']:04d} {core.fmt_fecha(r['fecha'])} {r['total']:.2f} {r['nota'] or ''}").lower() for p in q.split())]
+        grupos = {}
+        for r in filas:
+            grupos.setdefault((r["cliente_id"], r["cliente_nombre"]), []).append(r)
+        lista = [{"cliente_id": k[0], "nombre": k[1], "remitos": v, "pendientes": sum(1 for x in v if not x["factura_id"]), "total": sum(x["total"] for x in v)}
+                 for k, v in sorted(grupos.items(), key=lambda kv: kv[0][1].lower())]
+        return render_template("remitos.html", grupos=lista, ver=ver, q=request.args.get("q") or "", fmt_fecha=core.fmt_fecha, hay_fact="facturacion" in g.modulos)
+
+    @app.route("/remitos/nuevo")
+    @app.route("/remitos/<int:rid>/editar")
+    @login_requerido
+    @modulo_requerido("remitos")
+    def remito_form(rid=None):
+        r, cliente = None, None
+        with db() as con:
+            if rid:
+                r = con.execute("SELECT * FROM remitos WHERE id=?", (rid,)).fetchone()
+                if not r:
+                    abort(404)
+                if r["factura_id"]:
+                    return redirect(url_for("remito_ver", rid=rid))
+            cid = r["cliente_id"] if r else request.args.get("cliente", type=int)
+            if cid:
+                cliente = con.execute("SELECT * FROM clientes WHERE id=?", (cid,)).fetchone()
+        edit = None
+        if r:
+            edit = {"id": r["id"], "items": json.loads(r["items"]), "con_iva": bool(r["con_iva"]), "nota": r["nota"] or "", "fecha": r["fecha"][:10],
+                    "cliente_nombre": r["cliente_nombre"]}
+        return render_template("remito_form.html", cliente=cliente, edit=edit, IVA=core.IVA_OPCIONES, hoy=core.ahora()[:10], stock=("stock" in g.modulos))
+
+    @app.route("/api/remito", methods=["POST"])
+    @login_requerido
+    @modulo_requerido("remitos")
+    def api_remito_guardar():
+        d = request.get_json(force=True, silent=True) or {}
+        items = leer_items(d.get("items"))
+        if not items:
+            return error("Revisá los renglones: cada uno necesita descripción, cantidad y precio mayores a cero (y un IVA de 21, 10,5 o 0).")
+        fecha = (d.get("fecha") or core.ahora()[:10])[:10]
+        if not core.parse_fecha(fecha):
+            return error("Revisá la fecha.")
+        lineas, neto, i105, i21, total = calcular(items)
+        con_iva = 1 if d.get("con_iva", True) else 0
+        nota = " ".join(U(d.get("nota")).split())
+        with db() as con:
+            if d.get("id"):
+                r = con.execute("SELECT * FROM remitos WHERE id=?", (d["id"],)).fetchone()
+                if not r:
+                    return error("No existe el remito.", 404)
+                if r["factura_id"]:
+                    return error("Ese remito ya fue facturado y no se puede modificar.")
+                cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+                con.execute("UPDATE remitos SET fecha=?, items=?, con_iva=?, neto=?, iva105=?, iva21=?, total=?, nota=? WHERE id=?",
+                            (fecha + " " + r["fecha"][11:19] if len(r["fecha"]) > 10 else fecha + " 00:00:00", json.dumps(lineas), con_iva, neto, i105, i21, total, nota, r["id"]))
+                return jsonify(ok=True, id=r["id"])
+            cli = con.execute("SELECT * FROM clientes WHERE id=?", (d.get("cliente_id"),)).fetchone()
+            if not cli:
+                return error("Elegí el cliente o creá uno nuevo.")
+            rid = con.execute("INSERT INTO remitos (fecha, cliente_id, cliente_nombre, items, con_iva, neto, iva105, iva21, total, nota, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                              (fecha + " " + core.ahora()[11:19], cli["id"], core.nombre_cliente(cli), json.dumps(lineas), con_iva, neto, i105, i21, total, nota, core.ahora())).lastrowid
+        return jsonify(ok=True, id=rid)
+
+    @app.route("/remitos/<int:rid>")
+    @login_requerido
+    @modulo_requerido("remitos")
+    def remito_ver(rid):
+        with db() as con:
+            r = con.execute("SELECT * FROM remitos WHERE id=?", (rid,)).fetchone()
+            if not r:
+                abort(404)
+            cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+            fac = con.execute("SELECT id, tipo_cbte, pto_vta, numero FROM facturas WHERE id=?", (r["factura_id"],)).fetchone() if r["factura_id"] and "facturacion" in g.modulos else None
+        cid = g.cuenta["id"]
+        logo = core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or ""
+        import facturacion
+        return render_template("remito_ver.html", r=r, items=json.loads(r["items"]), cli=cli, fac=fac, TIPOS=facturacion.TIPOS_CBTE, marca=core.marca(cid),
+                               logo=("data:image/png;base64," + logo) if logo else "", fmt_fecha=core.fmt_fecha, hay_fact="facturacion" in g.modulos)
+
+    @app.route("/api/remito/<int:rid>/eliminar", methods=["POST"])
+    @login_requerido
+    @modulo_requerido("remitos")
+    def api_remito_eliminar(rid):
+        d = request.get_json(force=True, silent=True) or {}
+        if not core.codigo_es_valido(g.cuenta["id"], d.get("codigo")):
+            return jsonify(ok=False, necesita_codigo=True,
+                           error="Código de validación incorrecto." if d.get("codigo") else "Eliminar un remito requiere el código de validación."), 403
+        with db() as con:
+            r = con.execute("SELECT factura_id FROM remitos WHERE id=?", (rid,)).fetchone()
+            if r and r["factura_id"]:
+                return error("Ese remito ya fue facturado: no se puede eliminar.")
+            con.execute("DELETE FROM remitos WHERE id=?", (rid,))
+        return jsonify(ok=True)
+
+    @app.route("/api/remitos/facturar", methods=["POST"])
+    @login_requerido
+    @modulo_requerido("remitos")
+    @modulo_requerido("facturacion")
+    def api_remitos_facturar():
+        """Valida la selección (mismo cliente, sin facturar) y devuelve la dirección de la factura ya cargada con esos renglones."""
+        d = request.get_json(force=True, silent=True) or {}
+        ids = [int(x) for x in d.get("ids") or [] if str(x).isdigit()]
+        if not ids:
+            return error("Elegí al menos un remito.")
+        with db() as con:
+            filas = con.execute(f"SELECT id, cliente_id, factura_id FROM remitos WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        if len(filas) != len(ids):
+            return error("Algún remito ya no existe.")
+        if any(f["factura_id"] for f in filas):
+            return error("Algún remito ya fue facturado.")
+        if len({f["cliente_id"] for f in filas}) != 1:
+            return error("Los remitos tienen que ser del mismo cliente para ir en una sola factura.")
+        return jsonify(ok=True, url=url_for("factura_nueva", cliente=filas[0]["cliente_id"], remitos=",".join(map(str, sorted(ids)))))

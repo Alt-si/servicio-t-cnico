@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block cuerpo %}
+<div class="card">
+  <div class="row" style="margin-bottom:6px"><h1 style="margin:0">Remitos</h1><a class="btn pri der" href="{{ url_for('remito_form') }}">+ Nuevo remito</a></div>
+  <p class="mut">Comprobantes de entrega con el IVA por renglón. {% if hay_fact %}Marcá los remitos <b>de un mismo cliente</b> y tocá «Facturar seleccionados» para hacer una sola factura.{% endif %}</p>
+  <div class="filtros">{% for k, t in (('pendientes','Sin facturar'),('facturados','Facturados'),('todos','Todos')) %}<a class="btn {{ 'sel' if ver==k }}" href="?ver={{ k }}{{ '&q=' ~ q if q }}">{{ t }}</a>{% endfor %}</div>
+  <form method="get" style="margin-bottom:10px"><input type="hidden" name="ver" value="{{ ver }}"><input type="search" name="q" value="{{ q }}" placeholder="Buscar por cliente, número, fecha…" data-nomayus style="max-width:320px"></form>
+  {% for gr in grupos %}
+  <details open style="border:1px solid var(--bd);border-radius:10px;margin-bottom:10px;padding:6px 10px">
+    <summary style="cursor:pointer;font-weight:700;font-size:16px">{{ gr.nombre }} <span class="mut" style="font-weight:400;font-size:13px">· {{ gr.remitos|length }} remito{{ 's' if gr.remitos|length != 1 }} · $ {{ gr.total|monto_input }}</span></summary>
+    <div class="tabla-wrap"><table><thead><tr><th style="width:30px"></th><th>N°</th><th>Fecha</th><th style="text-align:right">Total</th><th>Estado</th><th></th></tr></thead><tbody>
+      {% for r in gr.remitos %}<tr><td>{% if not r.factura_id %}<input type="checkbox" class="rm-ck" value="{{ r.id }}" data-c="{{ gr.cliente_id }}" style="width:auto">{% endif %}</td>
+        <td><a href="{{ url_for('remito_ver', rid=r.id) }}">{{ '%04d' % r.id }}</a></td><td>{{ fmt_fecha(r.fecha) }}</td><td style="text-align:right">$ {{ r.total|monto_input }}</td>
+        <td>{% if r.factura_id %}<a href="{{ url_for('factura_ver', fid=r.factura_id) }}" style="font-size:13px">Facturado{% if r.numero %} · {{ '%04d' % r.pto_vta }}-{{ '%08d' % r.numero }}{% endif %}</a>{% else %}Sin facturar{% endif %}</td>
+        <td style="white-space:nowrap"><a class="btn" href="{{ url_for('remito_ver', rid=r.id) }}">Ver</a>{% if not r.factura_id %} <a class="btn" href="{{ url_for('remito_form', rid=r.id) }}">Editar</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% if hay_fact and gr.pendientes %}<div class="row" style="margin:6px 0"><a href="#" class="rm-todos" data-c="{{ gr.cliente_id }}" style="font-size:13px">Seleccionar todos</a><button class="btn pri der rm-fact" data-c="{{ gr.cliente_id }}" type="button">Facturar seleccionados</button></div>{% endif %}
+  </details>
+  {% else %}<p class="mut">No hay remitos.</p>{% endfor %}
+</div>
+{% endblock %}
+{% block js %}<script>
+document.querySelectorAll('.rm-todos').forEach(a => a.onclick = e => { e.preventDefault(); document.querySelectorAll(`.rm-ck[data-c="${a.dataset.c}"]`).forEach(c => c.checked = true); });
+document.querySelectorAll('.rm-fact').forEach(b => b.onclick = async () => {
+  const ids = [...document.querySelectorAll(`.rm-ck[data-c="${b.dataset.c}"]:checked`)].map(c => +c.value);
+  if (!ids.length) return aviso('Marcá al menos un remito de este cliente.');
+  const j = await api('/api/remitos/facturar', {ids}); if (j.ok) location = j.url; else aviso(j.error);
+});
+</script>{% endblock %}

@@ -6,8 +6,8 @@ const dinero = v => '$ ' + Number(v || 0).toLocaleString('es-AR', {maximumFracti
 function renglon(d) {
   d = d || {};
   const tr = document.createElement('tr');
-  tr.innerHTML = `<td><input class="r-desc mayus" value="${esc(d.descripcion || '')}"></td><td><input class="r-cant" inputmode="decimal" value="${d.cantidad || 1}"></td>
-    <td><input class="r-precio moneda" inputmode="decimal" value="${d.precio || ''}"></td>
+  tr.innerHTML = `<td><input class="r-desc mayus" value="${esc(d.descripcion || '')}"></td><td><input class="r-cant" inputmode="decimal" value="${String(d.cantidad || 1).replace('.', ',')}"></td>
+    <td><input class="r-precio moneda" inputmode="decimal" value="${d.precio ? String(d.precio).replace('.', ',') : ''}"></td>
     ${FACT.ri ? `<td><select class="r-iva">${FACT.alicuotas.map(a => `<option ${a === (d.iva === undefined ? 21 : +d.iva) ? 'selected' : ''}>${String(a).replace('.', ',')}</option>`).join('')}</select></td>` : ''}
     <td class="r-sub" style="text-align:right"><b>$ 0</b></td><td><button type="button" class="btn r-quitar" title="Quitar">✕</button></td>`;
   tr.querySelector('.r-quitar').onclick = () => { tr.remove(); totales(); };

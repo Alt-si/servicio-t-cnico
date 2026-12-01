@@ -23,6 +23,7 @@
   <div class="tabla-wrap"><table><thead><tr><th>Descripción</th><th style="width:90px">Cant.</th><th style="width:130px">Precio unit.</th>{% if ri %}<th style="width:90px">IVA %</th>{% endif %}<th style="width:120px;text-align:right">Subtotal</th><th style="width:40px"></th></tr></thead>
     <tbody id="f-items"></tbody></table></div>
   <p><button class="btn" type="button" id="f-mas">＋ Agregar renglón</button></p>
+  <div id="f-disc" style="text-align:right;line-height:1.7"></div>
   <div style="font-size:22px;text-align:right">Total: <b id="f-total">$ 0</b></div>
   <div class="row" style="margin-top:14px"><button class="btn pri" id="f-emitir">Emitir {{ TIPOS[tipo] }}</button>
     <a class="btn" href="{{ url_for('presupuesto_nuevo', cliente=cliente.id) }}">Presupuesto no válido como factura</a></div>

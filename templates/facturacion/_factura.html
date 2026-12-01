@@ -13,11 +13,12 @@
   <div>{% if f.receptor_doc_tipo == 80 %}CUIT{% elif f.receptor_doc_tipo == 96 %}DNI{% else %}Documento{% endif %}: {{ f.receptor_doc if f.receptor_doc_tipo != 99 else 'Sin identificar' }} · {{ f.receptor_condicion }}</div>
   {% if f.receptor_domicilio %}<div>{{ f.receptor_domicilio }}</div>{% endif %}{% if f.forma_pago %}<div>Forma de pago: {{ f.forma_pago }}</div>{% endif %}
   {% if asoc %}<div><b>Comprobante asociado:</b> {{ TIPOS[asoc.tipo_cbte] }} N° {{ '%04d' % asoc.pto_vta }}-{{ '%08d' % asoc.numero }}</div>{% endif %}</div>
-<table style="margin-top:10px"><thead><tr><th>Descripción</th><th style="text-align:right">Cant.</th><th style="text-align:right">Precio unit.</th>{% if f.tipo_cbte in (1, 3) %}<th style="text-align:right">IVA</th>{% endif %}<th style="text-align:right">Subtotal</th></tr></thead><tbody>
-{% for i in items %}{% set k = 1 + (i.iva / 100) if f.tipo_cbte in (1, 3) else 1 %}<tr><td>{{ i.descripcion }}</td><td style="text-align:right">{{ ('%g' % i.cantidad)|replace('.', ',') }}</td>
-  <td style="text-align:right">$ {{ (i.precio / k)|monto_input }}</td>{% if f.tipo_cbte in (1, 3) %}<td style="text-align:right">{{ i.iva|monto_input }}%</td>{% endif %}<td style="text-align:right">$ {{ (i.total / k)|monto_input }}</td></tr>{% endfor %}</tbody></table>
+<table style="margin-top:10px"><thead><tr><th>Descripción</th><th style="text-align:right">Cant.</th><th style="text-align:right">Precio unit.</th>{% if f.tipo_cbte in (1, 3, 6, 8) %}<th style="text-align:right">IVA</th>{% endif %}<th style="text-align:right">Subtotal</th></tr></thead><tbody>
+{% for i in items %}{% set k = 1 + (i.iva / 100) if f.tipo_cbte in (1, 3, 6, 8) else 1 %}<tr><td>{{ i.descripcion }}</td><td style="text-align:right">{{ ('%g' % i.cantidad)|replace('.', ',') }}</td>
+  <td style="text-align:right">$ {{ (i.precio / k)|monto_input }}</td>{% if f.tipo_cbte in (1, 3, 6, 8) %}<td style="text-align:right">{{ i.iva|monto_input }}%</td>{% endif %}<td style="text-align:right">$ {{ (i.total / k)|monto_input }}</td></tr>{% endfor %}</tbody></table>
 <div style="text-align:right;margin-top:10px">
-  {% if f.tipo_cbte in (1, 3) %}<div>Importe neto: $ {{ f.neto|monto_input }}</div><div>IVA: $ {{ f.iva|monto_input }}</div>{% endif %}
+  {% if f.tipo_cbte in (1, 3, 6, 8) %}{% set ns = namespace(i105=0, i21=0) %}{% for i in items %}{% if i.iva == 10.5 %}{% set ns.i105 = ns.i105 + i.total - i.total / 1.105 %}{% elif i.iva == 21 %}{% set ns.i21 = ns.i21 + i.total - i.total / 1.21 %}{% endif %}{% endfor %}
+    <div>Importe neto (sin IVA): $ {{ f.neto|monto_input }}</div><div>IVA 10,5%: $ {{ ns.i105|monto_input }}</div><div>IVA 21%: $ {{ ns.i21|monto_input }}</div>{% endif %}
   <div style="font-size:22px">TOTAL: <b>$ {{ f.total|monto_input }}</b></div></div>
 <div style="display:flex;gap:14px;align-items:center;margin-top:14px;border-top:1.5px solid var(--tx);padding-top:10px">
   <div style="width:120px;height:120px">{% if qr %}{{ qr|safe }}{% else %}<a href="{{ qr_url }}" target="_blank" rel="noopener">Ver en AFIP</a>{% endif %}</div>

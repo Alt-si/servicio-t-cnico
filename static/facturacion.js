@@ -11,14 +11,20 @@ function renglon(d) {
     ${FACT.ri ? `<td><select class="r-iva">${FACT.alicuotas.map(a => `<option ${a === (d.iva === undefined ? 21 : +d.iva) ? 'selected' : ''}>${String(a).replace('.', ',')}</option>`).join('')}</select></td>` : ''}
     <td class="r-sub" style="text-align:right"><b>$ 0</b></td><td><button type="button" class="btn r-quitar" title="Quitar">✕</button></td>`;
   tr.querySelector('.r-quitar').onclick = () => { tr.remove(); totales(); };
-  tr.addEventListener('input', totales);
+  tr.addEventListener('input', totales); tr.addEventListener('change', totales);
   $f('#f-items').appendChild(tr); totales();
   return tr;
 }
 function totales() {
-  let t = 0;
-  document.querySelectorAll('#f-items tr').forEach(tr => { const s = nAr(tr.querySelector(".r-cant").value) * nAr(tr.querySelector('.r-precio').value); t += s; tr.querySelector('.r-sub').innerHTML = `<b>${dinero(s)}</b>`; });
+  let t = 0, i105 = 0, i21 = 0;
+  document.querySelectorAll('#f-items tr').forEach(tr => {
+    const s = nAr(tr.querySelector(".r-cant").value) * nAr(tr.querySelector('.r-precio').value); t += s;
+    const a = FACT.ri ? +(tr.querySelector('.r-iva').value.replace(',', '.')) : 0, imp = a ? s - s / (1 + a / 100) : 0;
+    if (a === 10.5) i105 += imp; else if (a === 21) i21 += imp;
+    tr.querySelector('.r-sub').innerHTML = `<b>${dinero(s)}</b>` + (a ? `<div class="mut" style="font-size:11px">${dinero(s - imp)} + IVA ${dinero(imp)}</div>` : '');
+  });
   $f('#f-total').textContent = dinero(t);
+  if (FACT.ri && $f('#f-disc')) $f('#f-disc').innerHTML = `<div>Subtotal sin IVA: <b>${dinero(t - i105 - i21)}</b></div><div>IVA 10,5%: <b>${dinero(i105)}</b></div><div>IVA 21%: <b>${dinero(i21)}</b></div>`;
 }
 function leerRenglones() {
   return [...document.querySelectorAll('#f-items tr')].map(tr => ({descripcion: tr.querySelector('.r-desc').value, cantidad: tr.querySelector('.r-cant').value,

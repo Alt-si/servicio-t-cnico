@@ -76,7 +76,7 @@ def _construir(story, titulo):
 
 def pdf_factura(f, emisor, items, tipos, letras, asoc=None, anuladora=None, qr_url="", logo_b64=""):
     f = dict(f)
-    c_a = f["tipo_cbte"] in (1, 3)
+    c_a = f["tipo_cbte"] in (1, 3, 6, 8)
     story = []
     if f["ambiente"] == "homologacion":
         story.append(Table([[_p("COMPROBANTE DE PRUEBA — SIN VALIDEZ FISCAL", NEGRITA)]], colWidths=[ANCHO],
@@ -139,8 +139,11 @@ def pdf_factura(f, emisor, items, tipos, letras, asoc=None, anuladora=None, qr_u
         ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(Spacer(1, 8))
     if c_a:
-        story.append(_p(f"Importe neto: {_monto(f['neto'])}", DER))
-        story.append(_p(f"IVA: {_monto(f['iva'])}", DER))
+        i105 = sum(i["total"] - i["total"] / 1.105 for i in items if i.get("iva") == 10.5)
+        i21 = sum(i["total"] - i["total"] / 1.21 for i in items if i.get("iva") == 21)
+        story.append(_p(f"Importe neto (sin IVA): {_monto(f['neto'])}", DER))
+        story.append(_p(f"IVA 10,5%: {_monto(i105)}", DER))
+        story.append(_p(f"IVA 21%: {_monto(i21)}", DER))
     story.append(_pb(f"TOTAL: <b>{_monto(f['total'])}</b>", TOTAL))
     story.append(Spacer(1, 10))
 

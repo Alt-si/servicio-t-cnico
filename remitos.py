@@ -23,18 +23,17 @@ def r2(x):
 
 
 def calcular(items):
-    """Los precios son finales (IVA incluido). Devuelve (items con total, neto, iva 10,5, iva 21, total)."""
-    out, bases, ivas = [], {0.0: 0.0, 10.5: 0.0, 21.0: 0.0}, {0.0: 0.0, 10.5: 0.0, 21.0: 0.0}
+    """El precio unitario es SIN IVA; el IVA elegido se suma a cada renglón. Devuelve (items con base e importe de IVA y total, neto, iva 10,5, iva 21, total)."""
+    out, ivas, neto = [], {0.0: 0.0, 10.5: 0.0, 21.0: 0.0}, 0.0
     for it in items:
-        total = r2(it["cantidad"] * it["precio"])
+        base = r2(it["cantidad"] * it["precio"])
         a = float(it["iva"])
-        base = r2(total / (1 + a / 100))
-        bases[a] += base
-        ivas[a] += r2(total - base)
-        out.append(dict(it, total=total))
-    total = r2(sum(i["total"] for i in out))
-    iva105, iva21 = r2(ivas[10.5]), r2(ivas[21.0])
-    return out, r2(total - iva105 - iva21), iva105, iva21, total
+        imp = r2(base * a / 100)
+        ivas[a] += imp
+        neto += base
+        out.append(dict(it, base=base, imp_iva=imp, total=r2(base + imp)))
+    neto, iva105, iva21 = r2(neto), r2(ivas[10.5]), r2(ivas[21.0])
+    return out, neto, iva105, iva21, r2(neto + iva105 + iva21)
 
 
 def registrar(app, login_requerido, modulo_requerido, db, U, error):

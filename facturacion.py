@@ -639,7 +639,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             with db() as con:
                 for r in con.execute(f"SELECT * FROM remitos WHERE id IN ({','.join('?' * len(pedidos))}) AND cliente_id=? AND factura_id IS NULL ORDER BY id", (*pedidos, cliente["id"])):
                     rem_ids.append(r["id"])
-                    prefill += [{"descripcion": i["descripcion"], "cantidad": i["cantidad"], "precio": i["precio"], "iva": i["iva"]} for i in json.loads(r["items"])]
+                    prefill += [{"descripcion": i["descripcion"], "cantidad": i["cantidad"], "precio": round(i["total"] / i["cantidad"], 2) if i.get("base") is not None else i["precio"], "iva": i["iva"]} for i in json.loads(r["items"])]
         return render_template("facturacion/nueva.html", prefill=prefill, rem_ids=rem_ids, cliente=cliente, cuenta=publico(cuenta), tipo=tipo, TIPOS=TIPOS_CBTE, CONCEPTOS=CONCEPTOS,
                                doc_tipo=doc_tipo, doc_nro=doc_nro, hoy=core.ahora()[:10], ri=cuenta["condicion_iva"] == "Responsable Inscripto",
                                cuentas_total=len(todas), ALICUOTAS=sorted(ALICUOTAS))

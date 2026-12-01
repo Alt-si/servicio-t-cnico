@@ -18,16 +18,16 @@ function renglon(d) {
   return tr;
 }
 function totales() {
-  let total = 0, i105 = 0, i21 = 0;
+  let total = 0, i105 = 0, i21 = 0, neto = 0;
   document.querySelectorAll('#f-items tr').forEach(tr => {
-    const t = r2(nAr(tr.querySelector('.r-cant').value) * nAr(tr.querySelector('.r-precio').value)), a = +tr.querySelector('.r-iva').value;
-    total += t; const imp = r2(t - r2(t / (1 + a / 100)));
+    const base = r2(nAr(tr.querySelector('.r-cant').value) * nAr(tr.querySelector('.r-precio').value)), a = +tr.querySelector('.r-iva').value, imp = r2(base * a / 100);
+    neto += base; total += base + imp;
     if (a === 10.5) i105 += imp; else if (a === 21) i21 += imp;
-    tr.querySelector('.r-sub').innerHTML = `<b>${$$(t)}</b>`;
+    tr.querySelector('.r-sub').innerHTML = `<b>${$$(r2(base + imp))}</b>${a ? `<div class="mut" style="font-size:11px">${$$(base)} + IVA ${$$(imp)}</div>` : ''}`;
   });
-  total = r2(total); i105 = r2(i105); i21 = r2(i21);
+  neto = r2(neto); total = r2(neto + r2(i105) + r2(i21)); i105 = r2(i105); i21 = r2(i21);
   const det = $r('#rm-iva').checked;
-  $r('#rm-tot').innerHTML = (det ? `<div>Subtotal sin IVA: <b>${$$(r2(total - i105 - i21))}</b></div><div>IVA 10,5%: <b>${$$(i105)}</b></div><div>IVA 21%: <b>${$$(i21)}</b></div>` : '')
+  $r('#rm-tot').innerHTML = (det ? `<div>Subtotal sin IVA: <b>${$$(neto)}</b></div><div>IVA 10,5%: <b>${$$(i105)}</b></div><div>IVA 21%: <b>${$$(i21)}</b></div>` : '')
     + `<div style="font-size:22px">Total${det ? ' (IVA incluido)' : ''}: <b>${$$(total)}</b></div>`;
 }
 function leer() {

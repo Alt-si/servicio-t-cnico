@@ -298,11 +298,16 @@ function preguntarCobro() {
       <select id="c-forma">${formas.map(f => `<option value="${f.id}">${esc(f.nombre)}</option>`).join('')}</select>
       ${f2Html(formas)}
       <p class="mut" style="font-size:13px;margin:4px 0">Las formas de pago y cuentas se editan en <a href="/configuracion#formas-pago" target="_blank">Configuración → Formas de pago</a>.</p>
-      <div class="row" style="margin-top:12px"><button class="btn pri" id="c-ok">Registrar cobro</button><button class="btn" id="c-sin">No abona nada</button><button class="btn" id="c-no">Cancelar</button></div>`);
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="c-ok">Registrar cobro</button><button class="btn" id="c-sin">No abona nada</button>${ORDEN.cc ? '<button class="btn" id="c-cc" title="Queda como deuda en Cuenta corriente, sin factura, a 5 días">Cuenta corriente</button>' : ''}<button class="btn" id="c-no">Cancelar</button></div>`);
     if ($('#c-monto', c).value) aplicarMoneda($('#c-monto', c));
     f2Bind(c, () => num($('#c-monto', c).value), $('#c-monto', c));
     $('#c-no', c).onclick = () => { cerrar(); res(null); };
     $('#c-sin', c).onclick = () => { cerrar(); res({}); };
+    if ($('#c-cc', c)) $('#c-cc', c).onclick = () => {
+      const m = $('#c-monto', c).value.trim();
+      if (!m || !num(m)) { const e = $('#c-err', c); e.textContent = 'Escribí el importe que queda en cuenta corriente.'; e.style.display = 'block'; return; }
+      cerrar(); res({cc: true, cc_monto: m});      // se carga en Cuenta corriente (sin factura, vence en 5 días) y no se registra cobro
+    };
     $('#c-ok', c).onclick = () => {
       const m = $('#c-monto', c).value.trim();
       if (!m || !num(m)) { const e = $('#c-err', c); e.textContent = 'Escribí el importe, o tocá «No abona nada».'; e.style.display = 'block'; return; }

@@ -956,12 +956,27 @@ def api_orden_accion(oid):
                         cheque, msg = ventas.validar_cheque(d.get("cheque"))
                         if msg:
                             return error(msg)
+            cc_monto = 0.0
+            if d.get("cc") and "cuentacorriente" in g.modulos:      # el cliente queda debiendo: va a Cuenta corriente, sin factura, a 5 días
+                try:
+                    cc_monto = parse_monto(d.get("cc_monto")) or 0.0
+                except ValueError:
+                    cc_monto = 0.0
+                if cc_monto <= 0 or not cli:
+                    return error("Escribí un importe válido para dejar en cuenta corriente.")
             m2, forma2, cheque2, msg = ventas.leer_extra(con, d, forma) if cobro > 0 else (None, None, None, None)
             if msg:
                 return error(msg)
             nombre_ret = quien or (core.nombre_natural(cli) if cli else "")
             cambiar(E_RETIRADO, ", espera_repuesto=0, fecha_retiro=?, retiro_nombre=?, retiro_otra=?", (ahora, nombre_ret or None, 1 if otra else 0))
             core.registrar_evento(con, oid, E_RETIRADO, core.texto_evento_estado(estado, E_RETIRADO, None, bool(dev), quien or None))
+            if cc_monto > 0:
+                eq = con.execute("SELECT * FROM equipos WHERE id=?", (o["equipo_id"],)).fetchone() if o["equipo_id"] else None
+                hoy = core.ahora_dt().date()
+                con.execute("INSERT INTO cc_docs (tipo, persona, emision, vence, numero, total, obs, creado, sin_factura) VALUES ('cliente',?,?,?,NULL,?,?,?,1)",
+                            (core.nombre_natural(cli), hoy.isoformat(), (hoy + timedelta(days=5)).isoformat(), cc_monto,
+                             f"ORDEN N° {oid:04d} · RETIRÓ: {texto_equipo(eq['tipo'], eq['marca'], eq['modelo']).upper() if eq else 'EQUIPO'}", core.ahora()))
+                core.registrar_evento(con, oid, E_RETIRADO, f"Pasó a Cuenta corriente: {core.fmt_monto(cc_monto)} (sin factura, vence en 5 días)")
             if cobro > 0:
                 cobro_id = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma) VALUES (?,?,?,?,?)", (ahora, oid, cobro, forma["id"], forma["nombre"])).lastrowid
                 core.registrar_evento(con, oid, E_RETIRADO, f"Cobro al retirar: {core.fmt_monto(cobro)} ({forma['nombre']})")

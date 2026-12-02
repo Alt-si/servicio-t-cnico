@@ -230,8 +230,19 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             r = con.execute("SELECT * FROM remitos WHERE id=?", (rid,)).fetchone()
             if not r:
                 return error("No existe el remito.", 404)
-            if r["cc_doc_id"]:
-                return error("Este remito ya está en Cuenta corriente.")
+            if (r["cc_doc_id"] or r["forma_pago"]) and r["factura_id"]:
+                return error("Este remito ya está facturado y con el pago definido.")
+            if r["cc_doc_id"] and con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],)).fetchone():
+                return error("Este remito ya tiene pagos en Cuenta corriente: no se puede cambiar la forma de pago.")
+
+            def deshacer():      # si ya tenía un pago definido, se saca de Cuenta corriente / Ventas antes de cargar el nuevo
+                if r["cc_doc_id"]:
+                    con.execute("DELETE FROM cc_docs WHERE id=?", (r["cc_doc_id"],))
+                if con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone():
+                    for (cid_,) in con.execute("SELECT id FROM cobros WHERE remito_id=?", (rid,)).fetchall():
+                        con.execute("DELETE FROM cheques WHERE cobro_id=?", (cid_,))
+                        con.execute("DELETE FROM cobros WHERE id=?", (cid_,))
+                con.execute("UPDATE remitos SET forma_pago=NULL, cc_doc_id=NULL WHERE id=?", (rid,))
             if d.get("modo") == "cc":
                 if "cuentacorriente" not in g.modulos:
                     return error("La sección Cuenta corriente no está activa.")
@@ -243,6 +254,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                     return error("Elegí la fecha hasta la que se tolera el pago.")
                 cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
                 persona = core.nombre_natural(cli) if cli else r["cliente_nombre"]
+                deshacer()
                 did = con.execute("INSERT INTO cc_docs (tipo, persona, emision, vence, numero, total, obs, creado, sin_factura) VALUES ('cliente',?,?,?,NULL,?,?,?,1)",
                                   (persona, r["fecha"][:10], vdt.isoformat(), r["total"], f"REMITO N° {rid:04d}", core.ahora())).lastrowid
                 import cuentacorriente
@@ -267,6 +279,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                         return error("El importe de la segunda forma de pago tiene que ser menor al total.")
                     m1 = round(r["total"] - m2, 2)
                 etiqueta = f"{forma['nombre']} + {forma2['nombre']}" if forma2 else forma["nombre"]
+                deshacer()
                 if "ventas" in g.modulos:      # el cobro entra a Ventas → Estadísticas (día, semana o mes) con su forma de pago
                     nota = f"Remito N° {rid:04d} · {r['cliente_nombre']}"
                     for fm, m, ch in ((forma, m1, cheque), (forma2, m2, cheque2)):

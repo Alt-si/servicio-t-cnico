@@ -194,6 +194,31 @@ function textoListo(equipo) {
   return `Hola, ${ORDEN.nombre}. ${ORDEN.empresa} le informa que su equipo (${equipo}) está listo para ser retirado. Gracias.`;
 }
 
+// Si hay seña (nueva o cambiada), pregunta cómo se pagó: forma de pago, con la opción de unir dos, y cheque si corresponde
+async function preguntarSena(d) {
+  const s = num(d.sena);
+  if (!ORDEN.ventas || !s || !(ORDEN.formas || []).length) return true;
+  if (ORDEN.id && num(String(ORDEN.sena ?? '').replace('.', ',')) === s) return true;       // la seña no cambió
+  return new Promise(res => {
+    const formas = ORDEN.formas;
+    const c = modal(`<h2>Seña de ${esc(fmt(s))} · ¿cómo se pagó?</h2><div id="sn-err" class="msg error" style="display:none"></div>
+      <label style="margin-top:0">Forma de pago</label><select id="sn-forma">${formas.map(f => `<option value="${f.id}">${esc(f.nombre)}</option>`).join('')}</select>
+      ${f2Html(formas)}
+      <div class="row" style="margin-top:12px"><button class="btn pri" id="sn-ok">Aceptar</button><button class="btn" id="sn-no">Cancelar</button></div>`);
+    f2Bind(c, () => s);
+    $('#sn-no', c).onclick = () => { cerrar(); res(false); };
+    $('#sn-ok', c).onclick = async () => {
+      const fid = $('#sn-forma', c).value, f = formas.find(x => x.id == fid), pago = {forma_id: fid}, tmp = {};
+      const e2 = f2Aplicar(c, tmp, s, fid);
+      if (e2) { const e = $('#sn-err', c); e.textContent = e2; e.style.display = 'block'; return; }
+      if (tmp.extra) pago.extra = tmp.extra;
+      cerrar();
+      if (f && f.cheque) { pago.cheque = await pedirCheque(tmp.monto || String(s), ORDEN.cliente_nombre); if (!pago.cheque) return res(false); }
+      if (pago.extra && !(await f2Cheque(pago, formas, ORDEN.cliente_nombre))) return res(false);
+      d.sena_pago = pago; res(true);
+    };
+  });
+}
 let guardando = false;      // evita que un doble toque cree la misma orden dos o tres veces
 $('#guardar').onclick = async () => {
   if (guardando) return;
@@ -203,6 +228,7 @@ $('#guardar').onclick = async () => {
   const hayPres = num(d.monto) !== null || (d.detalle || '').trim() || d.opciones.some(o => (o.detalle || '').trim() || num(o.monto) !== null);
   if ($('#tecnico_presupuesto') && hayPres && !d.tecnico_presupuesto) return mostrarError('Elegí el técnico que presupuesta.');
   if ($('#tecnico_presupuesto') && ORDEN.id && ['Listo para retirar'].includes(d.estado) && ORDEN.estado !== 'Listo para retirar' && !d.tecnico_reparacion) return mostrarError('Elegí el técnico que reparó el equipo.');
+  if (!(await preguntarSena(d))) return;
   if (!ORDEN.id) {
     if (!ORDEN.cliente_id) return mostrarError('Elegí el cliente.');
     d.cliente_id = ORDEN.cliente_id; d.equipo_id = $('#prev-equipo')?.value || null;

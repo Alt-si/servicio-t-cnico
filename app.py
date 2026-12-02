@@ -421,13 +421,56 @@ def cargar_orden(con, oid):
     return o
 
 
+def formas_de_pago(con):
+    return [dict(id=r["id"], nombre=r["nombre"], cheque=bool(r["pide_cheque"])) for r in con.execute("SELECT id, nombre, pide_cheque FROM stock_formas_pago ORDER BY id")]
+
+
+def registrar_sena(con, oid, cliente_nombre, sena, pago):
+    """La seña entra a Ventas → Historial de cobros con su forma de pago. Devuelve un mensaje de error o None.
+    Reemplaza la seña cargada antes; con seña 0 la saca."""
+    if "ventas" not in g.modulos:
+        return None
+    for (cid_,) in con.execute("SELECT id FROM cobros WHERE orden_id=? AND nota='Seña'", (oid,)).fetchall():
+        con.execute("DELETE FROM cheques WHERE cobro_id=?", (cid_,))
+        con.execute("DELETE FROM cobros WHERE id=?", (cid_,))
+    if not sena:
+        return None
+    pago = pago or {}
+    forma = con.execute("SELECT * FROM stock_formas_pago WHERE id=?", (pago.get("forma_id"),)).fetchone()
+    if not forma:
+        return "Elegí cómo se pagó la seña."
+    cheque = None
+    if forma["pide_cheque"]:
+        cheque, msg = ventas.validar_cheque(pago.get("cheque"))
+        if msg:
+            return msg
+    m2, forma2, cheque2, msg = ventas.leer_extra(con, pago, forma)
+    if msg:
+        return msg
+    m1 = sena
+    if forma2:
+        if m2 >= sena - 0.004:
+            return "El importe de la segunda forma de pago tiene que ser menor a la seña."
+        m1 = round(sena - m2, 2)
+    for fm, m, ch in ((forma, m1, cheque), (forma2, m2, cheque2)):
+        if fm:
+            cid_ = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota) VALUES (?,?,?,?,?,?)", (core.ahora(), oid, m, fm["id"], fm["nombre"], "Seña")).lastrowid
+            if ch:
+                ventas.guardar_cheque(con, ch, fm["nombre"], m, "orden", orden_id=oid, cobro_id=cid_)
+    return None
+
+
 @app.route("/orden/nueva")
 @login_requerido
 @modulo_requerido("ordenes")
 def orden_nueva():
     with db() as con:
         cliente = con.execute("SELECT * FROM clientes WHERE id=?", (request.args.get("cliente", type=int),)).fetchone()
-    return render_template("orden.html", o=None, cliente=cliente, equipo=None, TIPOS=core.TIPOS_EQUIPO,
+    formas = []
+    if "ventas" in g.modulos:
+        with db() as con:
+            formas = formas_de_pago(con)
+    return render_template("orden.html", o=None, cliente=cliente, equipo=None, TIPOS=core.TIPOS_EQUIPO, formas=formas,
                            necesita_cliente=cliente is None)
 
 
@@ -704,6 +747,10 @@ def api_orden_crear():
             core.registrar_evento(con, oid, estado, "Opciones adicionales de presupuesto - " + core.texto_opciones(extra))
         if sena:
             core.registrar_evento(con, oid, estado, f"Seña recibida: {fmt_monto(sena)}")
+            msg = registrar_sena(con, oid, "", sena, d.get("sena_pago"))
+            if msg:
+                con.rollback()
+                return error(msg)
         if d.get("espera_repuesto"):
             core.registrar_evento(con, oid, estado, "Esperando repuesto")
     return jsonify(ok=True, id=oid, estado=estado, ofrecer_presupuesto=bool(tiene_pres))
@@ -719,6 +766,8 @@ def api_orden_eliminar(oid):
         return jsonify(ok=False, necesita_codigo=True, error="Código de validación incorrecto." if d.get("codigo") else "Eliminar una orden requiere el código de validación."), 403
     with db() as con:
         o = cargar_orden(con, oid)
+        if "ventas" in g.modulos:
+            registrar_sena(con, oid, "", None, None)      # la seña cargada con la orden sale junto con ella
         if "ventas" in g.modulos and con.execute("SELECT 1 FROM cobros WHERE orden_id=?", (oid,)).fetchone():
             return error("La orden tiene cobros registrados: eliminá primero esos cobros (o dejala como está).")
         if "stock" in g.modulos:      # los repuestos usados vuelven al stock
@@ -839,6 +888,10 @@ def api_orden_guardar(oid):
             core.registrar_evento(con, oid, estado, "Esperando repuesto" if repuesto else "Repuesto recibido")
         if sena != o["sena_monto"]:
             core.registrar_evento(con, oid, estado, f"Seña recibida: {fmt_monto(sena)}" if sena else "Seña quitada")
+            msg = registrar_sena(con, oid, "", sena, d.get("sena_pago"))
+            if msg:
+                con.rollback()
+                return error(msg)
         if falla != (o["falla"] or "") or U(d.get("accesorios")) != (o["accesorios"] or ""):
             core.registrar_evento(con, oid, estado, "Datos de ingreso modificados")
     return jsonify(ok=True, id=oid, estado=estado,

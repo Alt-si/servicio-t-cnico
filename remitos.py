@@ -42,6 +42,29 @@ def calcular(items):
     return out, neto, iva105, iva21, r2(neto + iva105 + iva21)
 
 
+def estado_pago(con, r, modulos, hoy):
+    """Cómo está el remito respecto del cobro, sincronizado con Cuenta corriente y con los cobros de Ventas.
+    Devuelve dict(txt, cls, saldo, vence): cls = ok (abonado) | mal (debe) | warn (debe y vencido) | gris (sin definir)."""
+    r = dict(r)
+    if r.get("cc_doc_id") and "cuentacorriente" in modulos:
+        import cuentacorriente
+        d = con.execute(cuentacorriente.SQL_DOCS + " WHERE d.id=?", (r["cc_doc_id"],)).fetchone()
+        if d:
+            saldo = max(round(d["total"] - d["pagado"], 2), 0)
+            if saldo <= 0.004:
+                return dict(txt="Abonado · cuenta corriente", cls="ok", saldo=0, vence="")
+            vencido = d["vence"] < hoy
+            return dict(txt=f"Debe · vence {core.fmt_fecha(d['vence'])}" + (" (vencido)" if vencido else ""), cls="warn" if vencido else "mal", saldo=saldo, vence=d["vence"])
+        return dict(txt="Sin definir el pago", cls="gris", saldo=r["total"], vence="")      # el registro se borró de Cuenta corriente
+    if r.get("forma_pago") and r["forma_pago"] != "Cuenta corriente":
+        if "ventas" in modulos and con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone():
+            cobrado = con.execute("SELECT IFNULL(SUM(monto),0) FROM cobros WHERE remito_id=?", (r["id"],)).fetchone()[0]
+            if cobrado + 0.01 < r["total"]:
+                return dict(txt=f"Debe · cobrado {core.fmt_monto(cobrado)}" if cobrado else "Debe · sin cobro registrado", cls="mal", saldo=round(r["total"] - cobrado, 2), vence="")
+        return dict(txt=f"Abonado · {r['forma_pago']}", cls="ok", saldo=0, vence="")
+    return dict(txt="Sin definir el pago", cls="gris", saldo=r["total"], vence="")
+
+
 def registrar(app, login_requerido, modulo_requerido, db, U, error):
 
     def leer_items(crudo):
@@ -67,8 +90,13 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         with db() as con:
             filas = con.execute("SELECT r.*, f.tipo_cbte, f.pto_vta, f.numero FROM remitos r LEFT JOIN facturas f ON f.id=r.factura_id ORDER BY r.id DESC").fetchall() \
                 if "facturacion" in g.modulos else con.execute("SELECT *, NULL tipo_cbte, NULL pto_vta, NULL numero FROM remitos ORDER BY id DESC").fetchall()
+        hoy = core.ahora()[:10]
+        with db() as con:
+            filas = [dict(r, pago=estado_pago(con, r, g.modulos, hoy)) for r in filas]
         if ver == "pendientes":
             filas = [r for r in filas if not r["factura_id"]]
+        elif ver == "deben":
+            filas = [r for r in filas if r["pago"]["cls"] != "ok"]
         elif ver == "facturados":
             filas = [r for r in filas if r["factura_id"]]
         if q:
@@ -76,7 +104,8 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         grupos = {}
         for r in filas:
             grupos.setdefault((r["cliente_id"], r["cliente_nombre"]), []).append(r)
-        lista = [{"cliente_id": k[0], "nombre": k[1], "remitos": v, "pendientes": sum(1 for x in v if not x["factura_id"]), "total": sum(x["total"] for x in v)}
+        lista = [{"cliente_id": k[0], "nombre": k[1], "remitos": v, "pendientes": sum(1 for x in v if not x["factura_id"]), "total": sum(x["total"] for x in v),
+                  "deuda": round(sum(x["pago"]["saldo"] for x in v if x["pago"]["cls"] != "ok"), 2)}
                  for k, v in sorted(grupos.items(), key=lambda kv: kv[0][1].lower())]
         return render_template("remitos.html", grupos=lista, ver=ver, q=request.args.get("q") or "", fmt_fecha=core.fmt_fecha, hay_fact="facturacion" in g.modulos)
 
@@ -123,7 +152,13 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                     return error("No existe el remito.", 404)
                 if r["factura_id"]:
                     return error("Ese remito ya fue facturado y no se puede modificar.")
-                cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+                if r["cc_doc_id"]:
+                    pag = con.execute("SELECT IFNULL(SUM(monto),0) FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],)).fetchone()[0]
+                    if total + 0.004 < pag:
+                        return error("El nuevo total es menor a lo ya pagado en Cuenta corriente.")
+                    con.execute("UPDATE cc_docs SET total=? WHERE id=?", (total, r["cc_doc_id"]))
+                elif r["forma_pago"] and abs(total - r["total"]) > 0.004:
+                    return error("Este remito ya tiene un cobro registrado: para cambiar el importe eliminalo y cargalo de nuevo.")
                 con.execute("UPDATE remitos SET fecha=?, items=?, con_iva=?, neto=?, iva105=?, iva21=?, total=?, nota=? WHERE id=?",
                             (fecha + " " + r["fecha"][11:19] if len(r["fecha"]) > 10 else fecha + " 00:00:00", json.dumps(lineas), con_iva, neto, i105, i21, total, nota, r["id"]))
                 return jsonify(ok=True, id=r["id"])
@@ -147,7 +182,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         cid = g.cuenta["id"]
         logo = core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or ""
         import facturacion
-        return render_template("remito_ver.html", r=r, items=json.loads(r["items"]), cli=cli, fac=fac, TIPOS=facturacion.TIPOS_CBTE, marca=core.marca(cid),
+        with db() as con:
+            pago = estado_pago(con, r, g.modulos, core.ahora()[:10])
+        return render_template("remito_ver.html", pago=pago, r=r, items=json.loads(r["items"]), cli=cli, fac=fac, TIPOS=facturacion.TIPOS_CBTE, marca=core.marca(cid),
                                logo=("data:image/png;base64," + logo) if logo else "", fmt_fecha=core.fmt_fecha, hay_fact="facturacion" in g.modulos)
 
     @app.route("/api/remito/<int:rid>/eliminar", methods=["POST"])
@@ -162,6 +199,15 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             r = con.execute("SELECT factura_id FROM remitos WHERE id=?", (rid,)).fetchone()
             if r and r["factura_id"]:
                 return error("Ese remito ya fue facturado: no se puede eliminar.")
+            r = con.execute("SELECT cc_doc_id FROM remitos WHERE id=?", (rid,)).fetchone()
+            if r and r["cc_doc_id"]:      # saca también la deuda de Cuenta corriente (si ya tiene pagos, no se puede)
+                if con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],)).fetchone():
+                    return error("Este remito ya tiene pagos en Cuenta corriente: no se puede eliminar.")
+                con.execute("DELETE FROM cc_docs WHERE id=?", (r["cc_doc_id"],))
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone():      # y los cobros que entraron a Ventas
+                for (cid_,) in con.execute("SELECT id FROM cobros WHERE remito_id=?", (rid,)).fetchall():
+                    con.execute("DELETE FROM cheques WHERE cobro_id=?", (cid_,))
+                    con.execute("DELETE FROM cobros WHERE id=?", (cid_,))
             con.execute("DELETE FROM remitos WHERE id=?", (rid,))
         return jsonify(ok=True)
 

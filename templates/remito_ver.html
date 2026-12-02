@@ -9,8 +9,8 @@
     {% if not r.factura_id %}<button class="btn bad der" id="rm-borrar" type="button">Eliminar</button>{% endif %}</div>
   {% if fac %}<div class="msg ok no-print">Facturado: <a href="{{ url_for('factura_ver', fid=fac.id) }}">{{ TIPOS[fac.tipo_cbte] }} {{ '%04d' % fac.pto_vta }}-{{ '%08d' % fac.numero }}</a></div>
   {% elif r.factura_id %}<div class="msg ok no-print">Este remito ya fue facturado.</div>{% endif %}
-  {% if r.forma_pago %}<div class="no-print mut" style="margin-top:8px">Pago: <b>{{ r.forma_pago }}</b>{% if r.cc_doc_id %} · <a href="{{ url_for('cuenta_corriente') }}">ver en Cuenta corriente</a>{% endif %}</div>
-  {% elif not r.cc_doc_id %}<div class="no-print" style="margin-top:8px"><button class="btn" id="rm-pago" type="button">Forma de pago / Cuenta corriente</button></div>{% endif %}
+  <div class="no-print" style="margin-top:8px"><span class="mut">Pago:</span> <b style="color:{{ {'ok':'#16a34a','mal':'#f97316','warn':'#dc2626'}.get(pago.cls,'inherit') }}">{{ pago.txt }}</b>{% if pago.saldo and pago.cls != 'gris' %} · saldo $ {{ pago.saldo|monto_input }}{% endif %}{% if r.cc_doc_id %} · <a href="{{ url_for('cuenta_corriente') }}">ver en Cuenta corriente</a>{% endif %}</div>
+  {% if not r.forma_pago and not r.cc_doc_id %}<div class="no-print" style="margin-top:8px"><button class="btn" id="rm-pago" type="button">Forma de pago / Cuenta corriente</button></div>{% endif %}
   <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-top:14px">
     <div>{% if logo %}<img src="{{ logo }}" alt="" style="max-height:90px;max-width:200px;display:block">{% else %}<b style="font-size:20px">{{ marca.nombre }}</b>{% endif %}</div>
     <div style="text-align:right">{{ fmt_fecha(r.fecha) }}<div style="font-weight:700;font-size:18px">REMITO N° {{ '%04d' % r.id }}</div></div></div>

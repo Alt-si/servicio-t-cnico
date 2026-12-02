@@ -16,6 +16,10 @@ def crear_tablas(con):
             iva21 REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0, nota TEXT, factura_id INTEGER, creado TEXT);
         CREATE INDEX IF NOT EXISTS ix_remitos_cliente ON remitos(cliente_id);
     """)
+    cols = [r[1] for r in con.execute("PRAGMA table_info(remitos)")]
+    for col, tipo in (("forma_pago", "TEXT"), ("cc_doc_id", "INTEGER")):        # cómo se paga: forma elegida o deuda en Cuenta corriente
+        if col not in cols:
+            con.execute(f"ALTER TABLE remitos ADD COLUMN {col} {tipo}")
 
 
 def r2(x):
@@ -157,6 +161,54 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             if r and r["factura_id"]:
                 return error("Ese remito ya fue facturado: no se puede eliminar.")
             con.execute("DELETE FROM remitos WHERE id=?", (rid,))
+        return jsonify(ok=True)
+
+    FORMAS_BASE = ("Efectivo", "Transferencia", "Tarjeta de débito", "Tarjeta de crédito")
+
+    @app.route("/api/remito/pago_opciones")
+    @login_requerido
+    @modulo_requerido("remitos")
+    def api_remito_pago_opciones():
+        with db() as con:
+            try:
+                formas = [r["nombre"] for r in con.execute("SELECT nombre FROM stock_formas_pago ORDER BY id")]
+            except Exception:
+                formas = []
+        return jsonify(ok=True, formas=formas or list(FORMAS_BASE), cc="cuentacorriente" in g.modulos, hoy=core.ahora()[:10])
+
+    @app.route("/api/remito/<int:rid>/pago", methods=["POST"])
+    @login_requerido
+    @modulo_requerido("remitos")
+    def api_remito_pago(rid):
+        """Forma de pago del remito, o lo deja como deuda del cliente en Cuenta corriente (con la fecha de tolerancia elegida)."""
+        d = request.get_json(force=True, silent=True) or {}
+        with db() as con:
+            r = con.execute("SELECT * FROM remitos WHERE id=?", (rid,)).fetchone()
+            if not r:
+                return error("No existe el remito.", 404)
+            if r["cc_doc_id"]:
+                return error("Este remito ya está en Cuenta corriente.")
+            if d.get("modo") == "cc":
+                if "cuentacorriente" not in g.modulos:
+                    return error("La sección Cuenta corriente no está activa.")
+                from datetime import date
+                vence = (d.get("vence") or "")[:10]
+                try:
+                    vdt = date.fromisoformat(vence)
+                except ValueError:
+                    return error("Elegí la fecha hasta la que se tolera el pago.")
+                cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+                persona = core.nombre_natural(cli) if cli else r["cliente_nombre"]
+                did = con.execute("INSERT INTO cc_docs (tipo, persona, emision, vence, numero, total, obs, creado, sin_factura) VALUES ('cliente',?,?,?,NULL,?,?,?,1)",
+                                  (persona, r["fecha"][:10], vdt.isoformat(), r["total"], f"REMITO N° {rid:04d}", core.ahora())).lastrowid
+                import cuentacorriente
+                cuentacorriente.aplicar_creditos(con, "cliente", persona)
+                con.execute("UPDATE remitos SET cc_doc_id=?, forma_pago='Cuenta corriente' WHERE id=?", (did, rid))
+            else:
+                forma = " ".join((d.get("forma") or "").split())[:60]
+                if not forma:
+                    return error("Elegí la forma de pago.")
+                con.execute("UPDATE remitos SET forma_pago=? WHERE id=?", (forma, rid))
         return jsonify(ok=True)
 
     @app.route("/api/remitos/facturar", methods=["POST"])

@@ -11,7 +11,7 @@
     <div class="tabla-wrap"><table><thead><tr><th style="width:30px"></th><th>N°</th><th>Fecha</th><th style="text-align:right">Total</th><th>Estado</th><th></th></tr></thead><tbody>
       {% for r in gr.remitos %}<tr><td>{% if not r.factura_id %}<input type="checkbox" class="rm-ck" value="{{ r.id }}" data-c="{{ gr.cliente_id }}" style="width:auto">{% endif %}</td>
         <td><a href="{{ url_for('remito_ver', rid=r.id) }}">{{ '%04d' % r.id }}</a></td><td>{{ fmt_fecha(r.fecha) }}</td><td style="text-align:right">$ {{ r.total|monto_input }}</td>
-        <td>{% if r.factura_id %}<a href="{{ url_for('factura_ver', fid=r.factura_id) }}" style="font-size:13px">Facturado{% if r.numero %} · {{ '%04d' % r.pto_vta }}-{{ '%08d' % r.numero }}{% endif %}</a>{% else %}Sin facturar{% endif %}</td>
+        <td>{% if r.factura_id %}<a href="{{ url_for('factura_ver', fid=r.factura_id) }}" style="font-size:13px">Facturado{% if r.numero %} · {{ '%04d' % r.pto_vta }}-{{ '%08d' % r.numero }}{% endif %}</a>{% else %}Sin facturar{% endif %}{% if r.forma_pago %}<div class="mut" style="font-size:12px">{{ '💳 Cta. cte.' if r.cc_doc_id else r.forma_pago }}</div>{% endif %}</td>
         <td style="white-space:nowrap"><a class="btn" href="{{ url_for('remito_ver', rid=r.id) }}">Ver</a>{% if not r.factura_id %} <a class="btn" href="{{ url_for('remito_form', rid=r.id) }}">Editar</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% if hay_fact and gr.pendientes %}<div class="row" style="margin:6px 0"><a href="#" class="rm-todos" data-c="{{ gr.cliente_id }}" style="font-size:13px">Seleccionar todos</a><button class="btn pri der rm-fact" data-c="{{ gr.cliente_id }}" type="button">Facturar seleccionados</button></div>{% endif %}
   </details>

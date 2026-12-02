@@ -24,4 +24,4 @@
 {% endblock %}
 {% block js %}{% if not cliente and not edit %}<script>const IVA={{ IVA|tojson }};</script><script src="{{ url_for('static', filename='clientes.js') }}"></script>{% endif %}
 <script>const RM = {{ {'cliente_id': cliente.id if cliente else None, 'elegir': (not cliente and not edit), 'edit': edit, 'stock': stock} | tojson }};</script>
-<script src="{{ url_for('static', filename='remitos.js') }}"></script>{% endblock %}
+<script src="{{ url_for('static', filename='remito_pago.js') }}"></script><script src="{{ url_for('static', filename='remitos.js') }}"></script>{% endblock %}

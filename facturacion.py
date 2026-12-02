@@ -706,6 +706,8 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             rem = [int(x) for x in d.get("remitos") or [] if str(x).isdigit()]
             if rem and "remitos" in g.modulos:
                 con.execute(f"UPDATE remitos SET factura_id=? WHERE id IN ({','.join('?' * len(rem))}) AND cliente_id=? AND factura_id IS NULL", (fid, *rem, cli["id"]))
+                if "cuentacorriente" in g.modulos:       # los remitos que estaban en Cuenta corriente pasan a figurar con el número de la factura
+                    con.execute(f"UPDATE cc_docs SET numero=?, sin_factura=0 WHERE id IN (SELECT cc_doc_id FROM remitos WHERE factura_id=? AND cc_doc_id IS NOT NULL)", (f"{int(c['punto_venta']):04d}-{res['numero']:08d}", fid))
         return jsonify(ok=True, id=fid)
 
     def asegurar_token(con, tabla, fila):

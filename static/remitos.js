@@ -14,6 +14,15 @@ function renglon(d) {
     <td class="r-sub" style="text-align:right"><b>$ 0</b></td><td><button type="button" class="btn r-quitar" title="Quitar">✕</button></td>`;
   tr.querySelector('.r-quitar').onclick = () => { tr.remove(); totales(); };
   tr.addEventListener('input', totales); tr.addEventListener('change', totales);
+  tr.addEventListener('keydown', e => {      // Enter pasa al siguiente cuadro: descripción → cantidad → precio → IVA → renglón siguiente
+    if (e.key !== 'Enter' || e.target.tagName === 'BUTTON') return;
+    e.preventDefault();
+    const campos = [...tr.querySelectorAll('.r-desc,.r-cant,.r-precio,.r-iva')], i = campos.indexOf(e.target);
+    if (i < 0) return;
+    if (i < campos.length - 1) { campos[i + 1].focus(); campos[i + 1].select?.(); return; }
+    const sig = tr.nextElementSibling || renglon();      // en el último cuadro: baja al renglón siguiente (o crea uno nuevo)
+    sig.querySelector('.r-desc').focus();
+  });
   $r('#f-items').appendChild(tr); totales();
   return tr;
 }

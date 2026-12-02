@@ -53,7 +53,7 @@ $r('#rm-guardar').onclick = async () => {
   if (!RM.cliente_id && !RM.edit) return mostrarErr('Elegí el cliente o creá uno nuevo.');
   const j = await api('/api/remito', {id: RM.edit?.id, cliente_id: RM.cliente_id, items: leer(), fecha: $r('#rm-fecha').value, con_iva: $r('#rm-iva').checked, nota: $r('#rm-nota').value});
   if (!j.ok) return mostrarErr(j.error);
-  if (RM.edit) location = '/remitos/' + j.id; else remitoPago(j.id, () => location = '/remitos/' + j.id);      // remito nuevo: pregunta cómo se paga
+  if (RM.edit) location = '/remitos/' + j.id; else remitoPago(j.id, () => location = '/remitos/' + j.id, j.total);      // remito nuevo: pregunta cómo se paga
 };
 
 if (RM.elegir) {

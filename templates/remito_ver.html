@@ -27,7 +27,7 @@
 </div>
 {% endblock %}
 {% block js %}<script src="{{ url_for('static', filename='remito_pago.js') }}"></script><script>
-document.getElementById('rm-pago')?.addEventListener('click', () => remitoPago({{ r.id }}, () => location.reload()));
+document.getElementById('rm-pago')?.addEventListener('click', () => remitoPago({{ r.id }}, () => location.reload(), {{ r.total }}));
 document.getElementById('rm-borrar')?.addEventListener('click', async () => {
   if (!await confirmar('¿Eliminar el remito N° {{ '%04d' % r.id }}? Esto no se puede deshacer.')) return;
   const j = await apiCodigo('/api/remito/{{ r.id }}/eliminar', {});

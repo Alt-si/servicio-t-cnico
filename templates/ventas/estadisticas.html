@@ -11,15 +11,15 @@
   <div class="resumen-stock">
     <div><span class="mut">Total ingresado</span><b>$ {{ total|monto_input or '0' }}</b></div>
     <div><span class="mut">Ventas de mostrador</span><b>$ {{ tot_v|monto_input or '0' }}</b></div>
-    <div><span class="mut">Cobros de órdenes</span><b>$ {{ tot_c|monto_input or '0' }}</b></div>
+    <div><span class="mut">Cobros de órdenes, remitos y cuenta corriente</span><b>$ {{ tot_c|monto_input or '0' }}</b></div>
   </div>
   <h2>Por forma de pago</h2>
-  <div class="tabla-wrap"><table><thead><tr><th>Forma de pago / cuenta</th><th style="text-align:right">Mostrador</th><th style="text-align:right">Órdenes</th><th style="text-align:right">Total</th><th style="width:34%"></th></tr></thead><tbody class="clientes">
+  <div class="tabla-wrap"><table><thead><tr><th>Forma de pago / cuenta</th><th style="text-align:right">Mostrador</th><th style="text-align:right">Órdenes y remitos</th><th style="text-align:right">Total</th><th style="width:34%"></th></tr></thead><tbody class="clientes">
   {% for f, v, c, t, pct in filas %}<tr><td><b>{{ f }}</b></td><td style="text-align:right">$ {{ v|monto_input or '0' }}</td><td style="text-align:right">$ {{ c|monto_input or '0' }}</td><td style="text-align:right"><b>$ {{ t|monto_input or '0' }}</b></td>
     <td><div style="background:var(--bd);border-radius:4px;height:14px"><div style="width:{{ '%.1f' % pct }}%;background:#2f5bea;height:14px;border-radius:4px"></div></div><span class="mut" style="font-size:12px">{{ '%.0f' % pct }}%</span></td></tr>
   {% else %}<tr><td colspan="5" class="mut">No hay ingresos en este período.</td></tr>{% endfor %}</tbody></table></div>
   {% if modo != 'dia' %}<h2>Día por día</h2>
-  <div class="tabla-wrap"><table><thead><tr><th>Día</th><th style="text-align:right">Mostrador</th><th style="text-align:right">Órdenes</th><th style="text-align:right">Total</th></tr></thead><tbody class="clientes">
+  <div class="tabla-wrap"><table><thead><tr><th>Día</th><th style="text-align:right">Mostrador</th><th style="text-align:right">Órdenes y remitos</th><th style="text-align:right">Total</th></tr></thead><tbody class="clientes">
   {% for d in dias %}<tr class="{{ 'st-inactivo' if not d.t }}"><td><a href="?p=dia&f={{ d.fecha }}">{{ d.dia }} {{ d.txt }}</a></td><td style="text-align:right">$ {{ d.v|monto_input or '0' }}</td><td style="text-align:right">$ {{ d.c|monto_input or '0' }}</td><td style="text-align:right"><b>$ {{ d.t|monto_input or '0' }}</b></td></tr>{% endfor %}</tbody></table></div>
   {% else %}<h2>Movimientos del día</h2>
   <div class="tabla-wrap"><table><thead><tr><th>Hora</th><th>Origen</th><th>Forma de pago</th><th style="text-align:right">Importe</th></tr></thead><tbody class="clientes">

@@ -405,8 +405,8 @@ def registrar(app, login_requerido, modulo_requerido, db, error):
                 movs = [dict(hora=r["fecha"][11:16], origen="Venta N° %d" % r["id"], forma=r["forma"] or "—", monto=r["monto"]) for r in
                         con.execute("SELECT v.id, v.fecha, COALESCE(p.forma, v.forma) AS forma, COALESCE(p.monto, v.total) AS monto FROM ventas v LEFT JOIN venta_pagos p ON p.venta_id=v.id "
                                     "WHERE v.anulada=0 AND substr(v.fecha,1,10)=? ORDER BY v.id, p.id", (a,))]
-                movs += [dict(hora=r["fecha"][11:16], origen=("Cuenta corriente · %s" % (r["nota"] or "")) if (r["cc_pago_id"] or r["cc_entrega_id"]) else "Orden N° %04d · %s" % (r["orden_id"] or 0, r["cliente"] or ""), forma=r["forma"] or "—", monto=r["monto"], orden=r["orden_id"], cobro=None if r["cc_entrega_id"] else r["id"]) for r in
-                         con.execute("SELECT c.id, c.fecha, c.orden_id, c.forma, c.monto, c.nota, c.cc_pago_id, c.cc_entrega_id, (SELECT cl.nombre || ' ' || cl.apellido FROM ordenes o JOIN clientes cl ON cl.id=o.cliente_id "
+                movs += [dict(hora=r["fecha"][11:16], origen=("Cuenta corriente · %s" % (r["nota"] or "")) if (r["cc_pago_id"] or r["cc_entrega_id"]) else (r["nota"] if r["remito_id"] else "Orden N° %04d · %s" % (r["orden_id"] or 0, r["cliente"] or "")), forma=r["forma"] or "—", monto=r["monto"], orden=r["orden_id"], cobro=None if r["cc_entrega_id"] else r["id"]) for r in
+                         con.execute("SELECT c.id, c.fecha, c.orden_id, c.forma, c.monto, c.nota, c.cc_pago_id, c.cc_entrega_id, c.remito_id, (SELECT cl.nombre || ' ' || cl.apellido FROM ordenes o JOIN clientes cl ON cl.id=o.cliente_id "
                                      "WHERE o.id=c.orden_id) AS cliente FROM cobros c WHERE substr(c.fecha,1,10)=? ORDER BY c.id", (a,))]
                 movs.sort(key=lambda m: m["hora"])
         formas, dias = {}, {}

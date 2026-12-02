@@ -20,6 +20,8 @@ def crear_tablas(con):
     for col, tipo in (("forma_pago", "TEXT"), ("cc_doc_id", "INTEGER")):        # cómo se paga: forma elegida o deuda en Cuenta corriente
         if col not in cols:
             con.execute(f"ALTER TABLE remitos ADD COLUMN {col} {tipo}")
+    if con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone() and "remito_id" not in [r[1] for r in con.execute("PRAGMA table_info(cobros)")]:
+        con.execute("ALTER TABLE cobros ADD COLUMN remito_id INTEGER")      # cobro que viene de un remito (entra a Estadísticas / Historial de cobros)
 
 
 def r2(x):
@@ -130,7 +132,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                 return error("Elegí el cliente o creá uno nuevo.")
             rid = con.execute("INSERT INTO remitos (fecha, cliente_id, cliente_nombre, items, con_iva, neto, iva105, iva21, total, nota, creado) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                               (fecha + " " + core.ahora()[11:19], cli["id"], core.nombre_cliente(cli), json.dumps(lineas), con_iva, neto, i105, i21, total, nota, core.ahora())).lastrowid
-        return jsonify(ok=True, id=rid)
+        return jsonify(ok=True, id=rid, total=total)
 
     @app.route("/remitos/<int:rid>")
     @login_requerido
@@ -163,18 +165,14 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             con.execute("DELETE FROM remitos WHERE id=?", (rid,))
         return jsonify(ok=True)
 
-    FORMAS_BASE = ("Efectivo", "Transferencia", "Tarjeta de débito", "Tarjeta de crédito")
-
     @app.route("/api/remito/pago_opciones")
     @login_requerido
     @modulo_requerido("remitos")
     def api_remito_pago_opciones():
+        """Las mismas formas de pago que se configuran en Configuración y se usan en Ventas."""
         with db() as con:
-            try:
-                formas = [r["nombre"] for r in con.execute("SELECT nombre FROM stock_formas_pago ORDER BY id")]
-            except Exception:
-                formas = []
-        return jsonify(ok=True, formas=formas or list(FORMAS_BASE), cc="cuentacorriente" in g.modulos, hoy=core.ahora()[:10])
+            formas = [dict(id=f["id"], nombre=f["nombre"], cheque=bool(f["pide_cheque"])) for f in con.execute("SELECT id, nombre, pide_cheque FROM stock_formas_pago ORDER BY id")]
+        return jsonify(ok=True, formas=formas, cc="cuentacorriente" in g.modulos, hoy=core.ahora()[:10])
 
     @app.route("/api/remito/<int:rid>/pago", methods=["POST"])
     @login_requerido
@@ -205,10 +203,33 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                 cuentacorriente.aplicar_creditos(con, "cliente", persona)
                 con.execute("UPDATE remitos SET cc_doc_id=?, forma_pago='Cuenta corriente' WHERE id=?", (did, rid))
             else:
-                forma = " ".join((d.get("forma") or "").split())[:60]
+                import ventas
+                forma = con.execute("SELECT * FROM stock_formas_pago WHERE id=?", (d.get("forma_id"),)).fetchone()
                 if not forma:
                     return error("Elegí la forma de pago.")
-                con.execute("UPDATE remitos SET forma_pago=? WHERE id=?", (forma, rid))
+                cheque = None
+                if forma["pide_cheque"]:
+                    cheque, msg = ventas.validar_cheque(d.get("cheque"))
+                    if msg:
+                        return error(msg)
+                m2, forma2, cheque2, msg = ventas.leer_extra(con, d, forma)
+                if msg:
+                    return error(msg)
+                m1 = r["total"]
+                if forma2:
+                    if m2 >= r["total"] - 0.004:
+                        return error("El importe de la segunda forma de pago tiene que ser menor al total.")
+                    m1 = round(r["total"] - m2, 2)
+                etiqueta = f"{forma['nombre']} + {forma2['nombre']}" if forma2 else forma["nombre"]
+                if "ventas" in g.modulos:      # el cobro entra a Ventas → Estadísticas (día, semana o mes) con su forma de pago
+                    nota = f"Remito N° {rid:04d} · {r['cliente_nombre']}"
+                    for fm, m, ch in ((forma, m1, cheque), (forma2, m2, cheque2)):
+                        if fm:
+                            cid_ = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota, remito_id) VALUES (?,?,?,?,?,?,?)",
+                                               (core.ahora(), None, m, fm["id"], fm["nombre"], nota, rid)).lastrowid
+                            if ch:
+                                ventas.guardar_cheque(con, ch, fm["nombre"], m, "remito", cobro_id=cid_)
+                con.execute("UPDATE remitos SET forma_pago=? WHERE id=?", (etiqueta, rid))
         return jsonify(ok=True)
 
     @app.route("/api/remitos/facturar", methods=["POST"])

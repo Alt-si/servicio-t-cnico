@@ -711,21 +711,34 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             m2, forma2, cheque2, msg = ventas.leer_extra(con, d, forma) if forma else (None, None, None, None)
             if msg:
                 return error(msg)
-            if m + (m2 or 0) > saldo + 0.004:
-                return error(f"El importe supera el saldo pendiente ({core.fmt_monto(saldo)}).")
-            if forma2:      # dos formas de pago: dos pagos, cada uno con su cobro
-                pid2 = con.execute("INSERT INTO cc_pagos (doc_id, fecha, monto, nota) VALUES (?,?,?,?)", (did, fecha, m2, U(d.get("nota"))[:200] or None)).lastrowid
-                cobro2_id = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota, cc_pago_id) VALUES (?,?,?,?,?,?,?)",
-                                        (fecha + core.ahora()[10:], None, m2, forma2["id"], forma2["nombre"], r["persona"], pid2)).lastrowid
-                if cheque2:
-                    ventas.guardar_cheque(con, cheque2, forma2["nombre"], m2, "cuenta corriente", cobro_id=cobro2_id)
-            pid = con.execute("INSERT INTO cc_pagos (doc_id, fecha, monto, nota) VALUES (?,?,?,?)", (did, fecha, m, U(d.get("nota"))[:200] or None)).lastrowid
-            if forma:      # recién ahora, que el cobro se realizó, entra al Historial de cobros
-                cobro_id = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota, cc_pago_id) VALUES (?,?,?,?,?,?,?)",
-                                       (fecha + core.ahora()[10:], None, m, forma["id"], forma["nombre"], r["persona"], pid)).lastrowid
-                if cheque:
-                    ventas.guardar_cheque(con, cheque, forma["nombre"], m, "cuenta corriente", cobro_id=cobro_id)
-        return jsonify(ok=True)
+            nota = U(d.get("nota"))[:200] or None
+            partes = [(forma, m, cheque)] + ([(forma2, m2, cheque2)] if forma2 else [])
+            resto, excedente = max(saldo, 0), 0.0
+            for fm, monto, ch in partes:
+                pagar = round(min(monto, resto), 2)
+                extra = round(monto - pagar, 2)
+                resto = round(resto - pagar, 2)
+                cobro_id = None
+                if pagar > 0.004:
+                    pid = con.execute("INSERT INTO cc_pagos (doc_id, fecha, monto, nota) VALUES (?,?,?,?)", (did, fecha, pagar, nota)).lastrowid
+                    if fm:      # recién ahora, que el cobro se realizó, entra al Historial de cobros
+                        cobro_id = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota, cc_pago_id) VALUES (?,?,?,?,?,?,?)",
+                                               (fecha + core.ahora()[10:], None, pagar, fm["id"], fm["nombre"], r["persona"], pid)).lastrowid
+                if extra > 0.004:      # pagó de más: la diferencia queda como entrega a favor de la persona
+                    excedente += extra
+                    eid = con.execute("INSERT INTO cc_entregas (tipo, persona, fecha, monto, restante, nota, creado, forma, forma_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                                      (r["tipo"], r["persona"], fecha, extra, extra, ("Excedente del pago · " + (r["numero"] or (r["obs"] or "")[:60])).strip(" ·"), core.ahora(),
+                                       fm["nombre"] if fm else None, fm["id"] if fm else None)).lastrowid
+                    if fm:
+                        cid_e = con.execute("INSERT INTO cobros (fecha, orden_id, monto, forma_id, forma, nota, cc_entrega_id) VALUES (?,?,?,?,?,?,?)",
+                                            (fecha + core.ahora()[10:], None, extra, fm["id"], fm["nombre"], r["persona"], eid)).lastrowid
+                        cobro_id = cobro_id or cid_e
+                if ch and fm and cobro_id:
+                    ventas.guardar_cheque(con, ch, fm["nombre"], monto, "cuenta corriente", cobro_id=cobro_id)
+            if excedente > 0.004:      # si la persona tiene otras deudas, el crédito se aplica solo; si no, queda a su favor
+                aplicar_creditos(con, r["tipo"], r["persona"])
+            a_favor = round(sum(e["restante"] for e in con.execute("SELECT restante FROM cc_entregas WHERE tipo=? AND lower(persona)=lower(?)", (r["tipo"], r["persona"]))), 2)
+        return jsonify(ok=True, excedente=round(excedente, 2), a_favor=a_favor)
 
     @app.route("/api/cc/pago/<int:pid>/eliminar", methods=["POST"])
     @login_requerido

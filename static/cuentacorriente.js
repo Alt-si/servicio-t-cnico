@@ -134,6 +134,7 @@ async function ccPago(id, tipo) {
     ${(j.formas || []).length ? `<label>Forma de pago *</label><select id="cp-forma">${j.formas.map(f => `<option value="${f.id}">${esc(f.nombre)}</option>`).join('')}</select>` : ''}
     ${f2Html(j.formas)}
     <label>Nota (opcional)</label><input id="cp-n" placeholder="Ej: número de operación…">
+    <p class="mut" style="font-size:12px;margin:8px 0 0">Si ${tipo === 'cliente' ? 'el cliente paga' : 'se paga'} de más, la diferencia queda como ${tipo === 'cliente' ? 'saldo a favor del cliente' : 'pago a cuenta'}.</p>
     <div class="row" style="margin-top:12px"><button class="btn pri" id="cp-ok">Registrar</button><button class="btn" id="cp-no">Cancelar</button></div>`);
   m.querySelector('#cp-f').addEventListener('click', e => { try { e.target.showPicker(); } catch (x) {} });
   m.querySelector('#cp-no').onclick = cerrar;
@@ -156,6 +157,7 @@ async function ccPago(id, tipo) {
     const r = await api('/api/cc/doc/' + id + '/pago', datos);
     if (!r.ok && !m.isConnected) return aviso(r.error || 'No se pudo registrar.');
     if (!r.ok) { const e = m.querySelector('#cp-err'); e.textContent = r.error || 'No se pudo registrar.'; e.style.display = 'block'; return; }
+    if (r.excedente > 0) await aviso(`Pagó de más: $ ${ccNum(r.excedente)} quedaron a favor de ${d.persona}. Saldo a favor total: $ ${ccNum(r.a_favor)}.`);
     location.reload();
   };
   setTimeout(() => { const i = m.querySelector('#cp-m'); i.focus(); i.select(); }, 50);
@@ -269,8 +271,7 @@ async function ccPdf(tipo, nombre) {
   const j = await api('/api/cc/personas?t=' + tipo), personas = j.ok ? j.personas : [], plural = tipo === 'cliente' ? 'clientes' : 'proveedores';
   const c = modal(`<h2>Estado de cuenta en PDF</h2><div id="pdf-err" class="msg error" style="display:none"></div>
     <label style="margin-top:0">A quién</label>
-    <label class="modulo"><input type="radio" name="pdf-q" value="todos" ${nombre ? '' : 'checked'}><span>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</span></label>
-    <label class="modulo"><input type="radio" name="pdf-q" value="elegir" ${nombre ? 'checked' : ''}><span>Elegir ${plural}…</span></label>
+    <select id="pdf-q"><option value="todos" ${nombre ? '' : 'selected'}>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</option><option value="elegir" ${nombre ? 'selected' : ''}>Elegir ${tipo === 'cliente' ? 'cliente' : 'proveedor'}…</option></select>
     <div id="pdf-lista" style="display:${nombre ? 'block' : 'none'};border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin:4px 0">
       <input id="pdf-buscar" placeholder="Buscar…" data-nomayus style="margin-bottom:6px">
       <div style="max-height:190px;overflow:auto">${personas.map(p => `<label class="modulo pdf-p" data-n="${esc(p.nombre.toLowerCase())}"><input type="checkbox" value="${esc(p.nombre)}" ${p.nombre.toLowerCase() === (nombre || '').toLowerCase() ? 'checked' : ''}><span>${esc(p.nombre)} <span class="mut">· ${p.saldo > 0 ? 'debe $ ' + p.saldo.toLocaleString('es-AR') : 'sin deuda'}</span></span></label>`).join('') || '<span class="mut">No hay registros.</span>'}</div></div>
@@ -281,7 +282,7 @@ async function ccPdf(tipo, nombre) {
     <p class="mut" style="font-size:12px">Se filtra por la fecha de emisión de cada registro y de cada entrega. Dejá las fechas vacías para imprimir todo.</p>
     <div class="row" style="margin-top:12px"><button class="btn pri" id="pdf-ok">Generar PDF</button><button class="btn" id="pdf-no">Cancelar</button></div>`);
   const err = t => { const e = c.querySelector('#pdf-err'); e.textContent = t; e.style.display = 'block'; };
-  c.querySelectorAll('input[name=pdf-q]').forEach(r => r.onchange = () => c.querySelector('#pdf-lista').style.display = c.querySelector('input[name=pdf-q]:checked').value === 'elegir' ? 'block' : 'none');
+  c.querySelector('#pdf-q').onchange = e => c.querySelector('#pdf-lista').style.display = e.target.value === 'elegir' ? 'block' : 'none';
   c.querySelector('#pdf-buscar').oninput = e => { const q = e.target.value.toLowerCase(); c.querySelectorAll('.pdf-p').forEach(l => l.style.display = l.dataset.n.includes(q) ? '' : 'none'); };
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   c.querySelectorAll('[data-r]').forEach(a => a.onclick = e => {
@@ -294,7 +295,7 @@ async function ccPdf(tipo, nombre) {
   c.querySelector('#pdf-no').onclick = cerrar;
   c.querySelector('#pdf-ok').onclick = async () => {
     const q = new URLSearchParams({t: tipo, desde: c.querySelector('#pdf-desde').value, hasta: c.querySelector('#pdf-hasta').value, formato: c.querySelector('#pdf-formato').value});
-    if (c.querySelector('input[name=pdf-q]:checked').value === 'elegir') {
+    if (c.querySelector('#pdf-q').value === 'elegir') {
       const sel = [...c.querySelectorAll('#pdf-lista input[type=checkbox]:checked')].map(x => x.value);
       if (!sel.length) return err('Marcá al menos una persona.');
       sel.forEach(n => q.append('n', n));

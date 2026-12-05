@@ -204,7 +204,7 @@ def pdf_presupuesto(p, items, pd, logo_b64=""):
     return buf.getvalue()
 
 
-def pdf_estado_cuenta(titulo, comercio, periodo, bloques, textos, logo_b64="", total_general=None):
+def pdf_estado_cuenta(titulo, comercio, periodo, bloques, textos, logo_b64="", total_general=None, formato="completo"):
     """Estado de cuenta: por cada persona sus retiros/facturas (total, pagado, saldo), sus entregas de dinero y el cierre; al final el saldo total.
     bloques: [{persona, docs:[{emision, vence, numero, obs, total, pagado, saldo, estado}], entregas:[{fecha, forma, monto, restante, nota}], saldo, a_favor, neto}]"""
     story = []
@@ -215,14 +215,30 @@ def pdf_estado_cuenta(titulo, comercio, periodo, bloques, textos, logo_b64="", t
     peq = ParagraphStyle("pq", parent=NORMAL, fontSize=8.5, leading=10.5)
     pqd = ParagraphStyle("pqd", parent=peq, alignment=2)
     gris = colors.HexColor("#e5e7eb")
+    if formato == "resumen":      # una línea por persona: total, pagado y pendiente (sin descripciones)
+        hd = ParagraphStyle("hr", parent=peq, fontName="Helvetica-Bold")
+        filas = [[_p("Cliente" if textos["abonar"] == "abonar" else "Proveedor", hd)] + [_p(h, ParagraphStyle("hrd", parent=hd, alignment=2)) for h in ("Total", textos["pagado"], "Pendiente", "Entrega a favor", "Saldo final")]]
+        for b in bloques:
+            filas.append([_p(b["persona"], NORMAL)] + [_p(_monto(v), DER) for v in (b["total"], b["pagado"], b["saldo"], b["a_favor"], b["neto"])])
+        if len(bloques) > 1 and total_general is not None:
+            filas.append([_p("TOTAL", NEGRITA)] + [_p(_monto(v), ParagraphStyle("tn", parent=NEGRITA, alignment=2)) for v in (sum(b["total"] for b in bloques), sum(b["pagado"] for b in bloques), total_general["saldo"], total_general["a_favor"], total_general["neto"])])
+        est = [("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9ca3af")), ("BACKGROUND", (0, 0), (-1, 0), gris), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+        if len(filas) > 2 and total_general is not None:
+            est.append(("BACKGROUND", (0, len(filas) - 1), (-1, len(filas) - 1), gris))
+        story.append(Table(filas, colWidths=[ANCHO - 5 * 26 * mm] + [26 * mm] * 5, repeatRows=1, style=est))
+        bloques, total_general = [], None
     for b in bloques:
         story.append(_p(b["persona"], ParagraphStyle("pn", parent=GRANDE, fontSize=12, leading=15)))
         story.append(Spacer(1, 3))
-        filas = [[_p(h, ParagraphStyle("h", parent=peq, fontName="Helvetica-Bold", alignment=2 if i >= 4 else 0)) for i, h in enumerate(("Fecha", "Vence", "N° / Estado", "Detalle", "Total", textos["pagado"], "Saldo"))]]
+        con_desc = formato != "sin_desc"
+        enc = ("Fecha", "Vence", "N° / Estado") + (("Detalle",) if con_desc else ()) + ("Total", textos["pagado"], "Saldo")
+        filas = [[_p(h, ParagraphStyle("h", parent=peq, fontName="Helvetica-Bold", alignment=2 if h in ("Total", textos["pagado"], "Saldo") else 0)) for h in enc]]
         for d in b["docs"]:
-            filas.append([_p(d["emision"], peq), _p(d["vence"], peq), _p((d["numero"] or "S/FACTURA") + f" · {d['estado']}", peq), _p(d["obs"] or "", peq),
-                          _p(_monto(d["total"]), pqd), _p(_monto(d["pagado"]), pqd), _p(_monto(d["saldo"]), pqd)])
-        cw = [20 * mm, 20 * mm, 24 * mm, ANCHO - 20 * mm * 2 - 24 * mm - 66 * mm, 22 * mm, 22 * mm, 22 * mm]
+            filas.append([_p(d["emision"], peq), _p(d["vence"], peq), _p((d["numero"] or "S/FACTURA") + f" · {d['estado']}", peq)] + ([_p(d["obs"] or "", peq)] if con_desc else []) +
+                         [_p(_monto(d["total"]), pqd), _p(_monto(d["pagado"]), pqd), _p(_monto(d["saldo"]), pqd)])
+        cw = [20 * mm, 20 * mm, 24 * mm] + ([ANCHO - 20 * mm * 2 - 24 * mm - 66 * mm] if con_desc else []) + [22 * mm] * 3
+        if not con_desc:
+            cw[2] = ANCHO - 20 * mm * 2 - 66 * mm
         story.append(Table(filas, colWidths=cw, repeatRows=1, style=[("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9ca3af")), ("BACKGROUND", (0, 0), (-1, 0), gris),
                                                                     ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
         if b["entregas"]:
@@ -239,7 +255,7 @@ def pdf_estado_cuenta(titulo, comercio, periodo, bloques, textos, logo_b64="", t
                    _p(_monto(abs(b["neto"])), ParagraphStyle("cv3", parent=NEGRITA, fontSize=11.5, alignment=2))]]
         story.append(Table(cierre, colWidths=[ANCHO - 40 * mm, 40 * mm], style=[("LINEABOVE", (0, 2), (-1, 2), 0.6, colors.black), ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
         story.append(Spacer(1, 16))
-    if total_general is not None:
+    if total_general is not None and bloques:
         story.append(Table([[_p(f"SALDO TOTAL ({len(bloques)} {'persona' if len(bloques) == 1 else 'personas'})", ParagraphStyle("tg", parent=NEGRITA, fontSize=11.5)),
                              _p(_monto(total_general["saldo"]), ParagraphStyle("tgv", parent=NEGRITA, fontSize=11.5, alignment=2))],
                             [_p(f"{textos['entrega']} a favor (total)", NORMAL), _p(_monto(total_general["a_favor"]), DER)],

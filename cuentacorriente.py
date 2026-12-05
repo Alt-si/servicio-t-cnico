@@ -205,6 +205,20 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         return render_template("cc_ficha.html", tipo=tipo, T=TIPOS[tipo], nombre=nombre, filas=filas, entregas=entregas, resumen=resumen, nombres=nombres,
                                con_stock="stock" in g.modulos, hoy=core.ahora()[:10], fmt_fecha=core.fmt_fecha)
 
+    @app.route("/api/cc/personas")
+    @login_requerido
+    @modulo_requerido("cuentacorriente")
+    def api_cc_personas():
+        """Personas con movimientos en Cuenta corriente y lo que deben, para elegir a quién imprimirle el estado de cuenta."""
+        tipo = request.args.get("t") if request.args.get("t") in TIPOS else "cliente"
+        with db() as con:
+            docs = enriquecer(con.execute(SQL_DOCS + " WHERE d.tipo=?", (tipo,)).fetchall(), core.ahora()[:10])
+        por = {}
+        for d in docs:
+            p = por.setdefault(d["persona"].lower(), dict(nombre=d["persona"], saldo=0))
+            p["saldo"] = round(p["saldo"] + d["saldo"], 2)
+        return jsonify(ok=True, personas=sorted(por.values(), key=lambda p: (p["saldo"] <= 0, p["nombre"].lower())))
+
     @app.route("/cuenta-corriente/estado.pdf")
     @login_requerido
     @modulo_requerido("cuentacorriente")
@@ -212,7 +226,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         """Estado de cuenta en PDF: de una persona o de todos los deudores, entre las fechas elegidas (por fecha de emisión / de entrega)."""
         import comprobante_pdf
         tipo = request.args.get("t") if request.args.get("t") in TIPOS else "cliente"
-        nombre = " ".join(U(request.args.get("n")).split())
+        elegidos = {" ".join(U(n).split()).lower() for n in request.args.getlist("n") if n.strip()}      # vacío = todos los deudores
+        nombre = next(iter(elegidos)) if len(elegidos) == 1 else ""
+        formato = request.args.get("formato") if request.args.get("formato") in ("resumen", "sin_desc", "completo") else "completo"
         desde, hasta = (request.args.get("desde") or "")[:10], (request.args.get("hasta") or "")[:10]
         for f in (desde, hasta):
             if f:
@@ -232,8 +248,8 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             personas.setdefault(d["persona"].lower(), d["persona"])
         for e in entregas:
             personas.setdefault(e["persona"].lower(), e["persona"])
-        if nombre:
-            personas = {k: v for k, v in personas.items() if k == nombre.lower()}
+        if elegidos:
+            personas = {k: v for k, v in personas.items() if k in elegidos}
         etiqueta = {"pagado": "Pagado", "vencido": "Vencido", "pendiente": "Pendiente", "sinfacturar": "Sin facturar"}
         bloques = []
         for k, nom in sorted(personas.items(), key=lambda kv: kv[1].lower()):
@@ -241,9 +257,10 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             ee = [e for e in entregas if e["persona"].lower() == k]
             saldo = round(sum(d["saldo"] for d in dd), 2)
             a_favor = round(sum(e["restante"] for e in ee), 2)
-            if not nombre and saldo <= 0.004:        # «todos los deudores»: solo quienes deben
+            if not elegidos and saldo <= 0.004:        # «todos los deudores»: solo quienes deben
                 continue
             bloques.append(dict(persona=nom, saldo=saldo, a_favor=a_favor, neto=round(saldo - a_favor, 2),
+                                total=round(sum(d["total"] for d in dd if d["estado"] != "sinfacturar"), 2), pagado=round(sum(d["pagado"] for d in dd if d["estado"] != "sinfacturar"), 2),
                                 docs=[dict(emision=core.fmt_fecha(d["emision"]), vence=core.fmt_fecha(d["vence"]), numero=d["numero"] or ("" if not d["sin_factura"] else ""),
                                            obs=d["obs"] or "", total=d["total"], pagado=d["pagado"], saldo=d["saldo"], estado=etiqueta.get(d["estado"], d["estado"])) for d in dd],
                                 entregas=[dict(fecha=core.fmt_fecha(e["fecha"]), forma=e.get("forma"), monto=e["monto"], restante=e["restante"], nota=e.get("nota") or "") for e in ee]))
@@ -254,9 +271,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         total = dict(saldo=round(sum(b["saldo"] for b in bloques), 2), a_favor=round(sum(b["a_favor"] for b in bloques), 2))
         total["neto"] = round(total["saldo"] - total["a_favor"], 2)
         cid = g.cuenta["id"]
-        pdf = comprobante_pdf.pdf_estado_cuenta(("Estado de cuenta · " + (bloques[0]["persona"] if nombre else ("Deudores" if tipo == "cliente" else "Deudas con proveedores"))),
+        pdf = comprobante_pdf.pdf_estado_cuenta(("Estado de cuenta · " + (bloques[0]["persona"] if len(bloques) == 1 else ("Deudores" if tipo == "cliente" else "Deudas con proveedores") if not elegidos else "Clientes seleccionados" if tipo == "cliente" else "Proveedores seleccionados")),
                                                 core.marca(cid)["nombre"], periodo, bloques, dict(pagado=T[2], entrega="Entrega de dinero" if tipo == "cliente" else "Pago a cuenta", abonar="abonar" if tipo == "cliente" else "pagar"),
-                                                logo_b64=core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or "", total_general=None if nombre else total)
+                                                logo_b64=core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or "", total_general=total if len(bloques) > 1 else None, formato=formato)
         return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": "inline; filename=estado_de_cuenta.pdf"})
 
     @app.route("/cuenta-corriente/exportar.csv")

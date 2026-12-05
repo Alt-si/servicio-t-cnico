@@ -264,15 +264,25 @@ async function ccEntregaEditar(id) {
 }
 
 
-// ----- Estado de cuenta en PDF: de una persona o de todos los deudores, entre las fechas que se elijan
-function ccPdf(tipo, nombre) {
+// ----- Estado de cuenta en PDF: de todos los deudores o de las personas que se elijan, entre las fechas elegidas y con el formato elegido
+async function ccPdf(tipo, nombre) {
+  const j = await api('/api/cc/personas?t=' + tipo), personas = j.ok ? j.personas : [], plural = tipo === 'cliente' ? 'clientes' : 'proveedores';
   const c = modal(`<h2>Estado de cuenta en PDF</h2><div id="pdf-err" class="msg error" style="display:none"></div>
-    <label style="margin-top:0">Qué imprimir</label>
-    <select id="pdf-quien">${nombre ? `<option value="${esc(nombre)}">${esc(nombre)}</option>` : ''}<option value="" ${nombre ? '' : 'selected'}>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</option></select>
+    <label style="margin-top:0">A quién</label>
+    <label class="modulo"><input type="radio" name="pdf-q" value="todos" ${nombre ? '' : 'checked'}><span>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</span></label>
+    <label class="modulo"><input type="radio" name="pdf-q" value="elegir" ${nombre ? 'checked' : ''}><span>Elegir ${plural}…</span></label>
+    <div id="pdf-lista" style="display:${nombre ? 'block' : 'none'};border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin:4px 0">
+      <input id="pdf-buscar" placeholder="Buscar…" data-nomayus style="margin-bottom:6px">
+      <div style="max-height:190px;overflow:auto">${personas.map(p => `<label class="modulo pdf-p" data-n="${esc(p.nombre.toLowerCase())}"><input type="checkbox" value="${esc(p.nombre)}" ${p.nombre.toLowerCase() === (nombre || '').toLowerCase() ? 'checked' : ''}><span>${esc(p.nombre)} <span class="mut">· ${p.saldo > 0 ? 'debe $ ' + p.saldo.toLocaleString('es-AR') : 'sin deuda'}</span></span></label>`).join('') || '<span class="mut">No hay registros.</span>'}</div></div>
+    <label>Formato</label>
+    <select id="pdf-formato"><option value="resumen">Resumen: solo total, pagado y pendiente de cada ${tipo === 'cliente' ? 'cliente' : 'proveedor'}</option><option value="sin_desc">Detallado, sin descripción de los remitos</option><option value="completo">Detallado completo (con descripción)</option></select>
     <div class="grid"><div><label>Desde</label><input type="date" id="pdf-desde"></div><div><label>Hasta</label><input type="date" id="pdf-hasta"></div></div>
     <div class="filtros" style="margin-top:6px">${[['Este mes', 'mes'], ['Mes anterior', 'ant'], ['Este año', 'anio'], ['Todo', 'todo']].map(([t, k]) => `<a class="btn" href="#" data-r="${k}">${t}</a>`).join('')}</div>
     <p class="mut" style="font-size:12px">Se filtra por la fecha de emisión de cada registro y de cada entrega. Dejá las fechas vacías para imprimir todo.</p>
     <div class="row" style="margin-top:12px"><button class="btn pri" id="pdf-ok">Generar PDF</button><button class="btn" id="pdf-no">Cancelar</button></div>`);
+  const err = t => { const e = c.querySelector('#pdf-err'); e.textContent = t; e.style.display = 'block'; };
+  c.querySelectorAll('input[name=pdf-q]').forEach(r => r.onchange = () => c.querySelector('#pdf-lista').style.display = c.querySelector('input[name=pdf-q]:checked').value === 'elegir' ? 'block' : 'none');
+  c.querySelector('#pdf-buscar').oninput = e => { const q = e.target.value.toLowerCase(); c.querySelectorAll('.pdf-p').forEach(l => l.style.display = l.dataset.n.includes(q) ? '' : 'none'); };
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   c.querySelectorAll('[data-r]').forEach(a => a.onclick = e => {
     e.preventDefault(); const h = new Date(window.CC_HOY + 'T12:00:00'), k = a.dataset.r; let d = '', t = '';
@@ -283,10 +293,15 @@ function ccPdf(tipo, nombre) {
   });
   c.querySelector('#pdf-no').onclick = cerrar;
   c.querySelector('#pdf-ok').onclick = async () => {
-    const q = new URLSearchParams({t: tipo, n: c.querySelector('#pdf-quien').value, desde: c.querySelector('#pdf-desde').value, hasta: c.querySelector('#pdf-hasta').value});
+    const q = new URLSearchParams({t: tipo, desde: c.querySelector('#pdf-desde').value, hasta: c.querySelector('#pdf-hasta').value, formato: c.querySelector('#pdf-formato').value});
+    if (c.querySelector('input[name=pdf-q]:checked').value === 'elegir') {
+      const sel = [...c.querySelectorAll('#pdf-lista input[type=checkbox]:checked')].map(x => x.value);
+      if (!sel.length) return err('Marcá al menos una persona.');
+      sel.forEach(n => q.append('n', n));
+    }
     const r = await fetch('/cuenta-corriente/estado.pdf?' + q);
     if ((r.headers.get('content-type') || '').includes('pdf')) { window.open(URL.createObjectURL(await r.blob()), '_blank'); cerrar(); return; }
     let m = 'No se pudo generar el PDF.'; try { m = (await r.json()).error || m; } catch (e) {}
-    const e = c.querySelector('#pdf-err'); e.textContent = m; e.style.display = 'block';
+    err(m);
   };
 }

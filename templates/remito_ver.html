@@ -22,6 +22,11 @@
   <div style="text-align:right;line-height:1.8;margin-top:12px">
     {% if r.con_iva %}<div>Subtotal sin IVA: <b>$ {{ r.neto|monto_input }}</b></div><div>IVA 10,5%: <b>$ {{ r.iva105|monto_input }}</b></div><div>IVA 21%: <b>$ {{ r.iva21|monto_input }}</b></div>{% endif %}
     <div style="font-size:20px;font-weight:700">TOTAL{% if r.con_iva %} (IVA incluido){% endif %}: $ {{ r.total|monto_input }}</div></div>
+  {% if entregado %}<div style="text-align:right;line-height:1.8"><div>Entregado (saldo a favor del cliente): <b>- $ {{ entregado|monto_input }}</b></div>
+    <div style="font-size:18px;font-weight:700">SALDO A PAGAR: $ {{ (r.total - entregado)|monto_input }}</div></div>
+  {% elif a_favor > 0 %}<div style="text-align:right;line-height:1.8"><div>Saldo a favor del cliente: <b>$ {{ a_favor|monto_input }}</b></div>
+    <div class="mut" style="font-size:12px">Se descuenta como dinero entregado al definir el pago.</div>
+    <div style="font-size:18px;font-weight:700">SALDO A PAGAR: $ {{ [r.total - a_favor, 0]|max|monto_input }}</div></div>{% endif %}
   {% if r.nota %}<p>{{ r.nota }}</p>{% endif %}
   <div style="display:flex;justify-content:space-between;margin-top:70px"><span style="border-top:1px solid #000;padding-top:4px;width:40%;text-align:center">Firma y aclaración</span><span style="border-top:1px solid #000;padding-top:4px;width:30%;text-align:center">Fecha de recepción</span></div>
 </div>

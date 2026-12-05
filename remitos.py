@@ -42,6 +42,30 @@ def calcular(items):
     return out, neto, iva105, iva21, r2(neto + iva105 + iva21)
 
 
+def a_favor_cliente(con, modulos, r):
+    """Saldo a favor (entregas de dinero sin aplicar) que el cliente del remito tiene en Cuenta corriente."""
+    if "cuentacorriente" not in modulos:
+        return 0.0
+    cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+    persona = core.nombre_natural(cli) if cli else r["cliente_nombre"]
+    return round(con.execute("SELECT IFNULL(SUM(restante),0) FROM cc_entregas WHERE tipo='cliente' AND lower(persona)=lower(?)", (persona,)).fetchone()[0], 2)
+
+
+def aplicar_a_remito(con, persona, did):
+    """El saldo a favor del cliente se descuenta primero de este remito (como dinero entregado); devuelve cuánto se usó."""
+    falta = round(con.execute("SELECT total FROM cc_docs WHERE id=?", (did,)).fetchone()[0], 2)
+    usado = 0.0
+    for e in con.execute("SELECT * FROM cc_entregas WHERE tipo='cliente' AND lower(persona)=lower(?) AND restante>0.004 ORDER BY fecha, id", (persona,)).fetchall():
+        if falta <= 0.004:
+            break
+        m = round(min(falta, e["restante"]), 2)
+        con.execute("INSERT INTO cc_pagos (doc_id, fecha, monto, nota, entrega_id) VALUES (?,?,?,?,?)", (did, e["fecha"], m, "Entrega de dinero", e["id"]))
+        con.execute("UPDATE cc_entregas SET restante=? WHERE id=?", (round(e["restante"] - m, 2), e["id"]))
+        falta = round(falta - m, 2)
+        usado += m
+    return round(usado, 2)
+
+
 def estado_pago(con, r, modulos, hoy):
     """Cómo está el remito respecto del cobro, sincronizado con Cuenta corriente y con los cobros de Ventas.
     Devuelve dict(txt, cls, saldo, vence): cls = ok (abonado) | mal (debe) | warn (debe y vencido) | gris (sin definir)."""
@@ -52,7 +76,7 @@ def estado_pago(con, r, modulos, hoy):
         if d:
             saldo = max(round(d["total"] - d["pagado"], 2), 0)
             if saldo <= 0.004:
-                return dict(txt="Abonado · cuenta corriente", cls="ok", saldo=0, vence="")
+                return dict(txt="Abonado · " + (r["forma_pago"] if r.get("forma_pago") and r["forma_pago"] != "Cuenta corriente" else "cuenta corriente"), cls="ok", saldo=0, vence="")
             vencido = d["vence"] < hoy
             return dict(txt=f"Debe · vence {core.fmt_fecha(d['vence'])}" + (" (vencido)" if vencido else ""), cls="warn" if vencido else "mal", saldo=saldo, vence=d["vence"])
         return dict(txt="Sin definir el pago", cls="gris", saldo=r["total"], vence="")      # el registro se borró de Cuenta corriente
@@ -184,7 +208,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         import facturacion
         with db() as con:
             pago = estado_pago(con, r, g.modulos, core.ahora()[:10])
-        return render_template("remito_ver.html", pago=pago, r=r, items=json.loads(r["items"]), cli=cli, fac=fac, TIPOS=facturacion.TIPOS_CBTE, marca=core.marca(cid),
+            entregado = round(con.execute("SELECT IFNULL(SUM(monto),0) FROM cc_pagos WHERE doc_id=? AND entrega_id IS NOT NULL", (r["cc_doc_id"],)).fetchone()[0], 2) if r["cc_doc_id"] and "cuentacorriente" in g.modulos else 0
+            a_favor = a_favor_cliente(con, g.modulos, r) if not r["cc_doc_id"] and not r["factura_id"] else 0
+        return render_template("remito_ver.html", pago=pago, entregado=entregado, a_favor=a_favor, r=r, items=json.loads(r["items"]), cli=cli, fac=fac, TIPOS=facturacion.TIPOS_CBTE, marca=core.marca(cid),
                                logo=("data:image/png;base64," + logo) if logo else "", fmt_fecha=core.fmt_fecha, hay_fact="facturacion" in g.modulos)
 
     @app.route("/api/remito/<int:rid>/eliminar", methods=["POST"])
@@ -201,8 +227,11 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                 return error("Ese remito ya fue facturado: no se puede eliminar.")
             r = con.execute("SELECT cc_doc_id FROM remitos WHERE id=?", (rid,)).fetchone()
             if r and r["cc_doc_id"]:      # saca también la deuda de Cuenta corriente (si ya tiene pagos, no se puede)
-                if con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],)).fetchone():
+                if con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=? AND entrega_id IS NULL AND IFNULL(nota,'')<>'Pago del remito'", (r["cc_doc_id"],)).fetchone():
                     return error("Este remito ya tiene pagos en Cuenta corriente: no se puede eliminar.")
+                import cuentacorriente
+                cuentacorriente._liberar_entregas(con, "doc_id=?", (r["cc_doc_id"],))
+                con.execute("DELETE FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],))
                 con.execute("DELETE FROM cc_docs WHERE id=?", (r["cc_doc_id"],))
             if con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone():      # y los cobros que entraron a Ventas
                 for (cid_,) in con.execute("SELECT id FROM cobros WHERE remito_id=?", (rid,)).fetchall():
@@ -218,7 +247,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         """Las mismas formas de pago que se configuran en Configuración y se usan en Ventas."""
         with db() as con:
             formas = [dict(id=f["id"], nombre=f["nombre"], cheque=bool(f["pide_cheque"])) for f in con.execute("SELECT id, nombre, pide_cheque FROM stock_formas_pago ORDER BY id")]
-        return jsonify(ok=True, formas=formas, cc="cuentacorriente" in g.modulos, hoy=core.ahora()[:10])
+            r = con.execute("SELECT * FROM remitos WHERE id=?", (request.args.get("rid"),)).fetchone()
+            a_favor = a_favor_cliente(con, g.modulos, r) if r and not r["cc_doc_id"] and not r["forma_pago"] else 0
+        return jsonify(ok=True, formas=formas, cc="cuentacorriente" in g.modulos, hoy=core.ahora()[:10], a_favor=a_favor)
 
     @app.route("/api/remito/<int:rid>/pago", methods=["POST"])
     @login_requerido
@@ -232,11 +263,14 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                 return error("No existe el remito.", 404)
             if (r["cc_doc_id"] or r["forma_pago"]) and r["factura_id"]:
                 return error("Este remito ya está facturado y con el pago definido.")
-            if r["cc_doc_id"] and con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],)).fetchone():
+            if r["cc_doc_id"] and con.execute("SELECT 1 FROM cc_pagos WHERE doc_id=? AND entrega_id IS NULL AND IFNULL(nota,'')<>'Pago del remito'", (r["cc_doc_id"],)).fetchone():
                 return error("Este remito ya tiene pagos en Cuenta corriente: no se puede cambiar la forma de pago.")
 
             def deshacer():      # si ya tenía un pago definido, se saca de Cuenta corriente / Ventas antes de cargar el nuevo
                 if r["cc_doc_id"]:
+                    import cuentacorriente
+                    cuentacorriente._liberar_entregas(con, "doc_id=?", (r["cc_doc_id"],))      # el saldo a favor usado vuelve al cliente
+                    con.execute("DELETE FROM cc_pagos WHERE doc_id=?", (r["cc_doc_id"],))
                     con.execute("DELETE FROM cc_docs WHERE id=?", (r["cc_doc_id"],))
                 if con.execute("SELECT 1 FROM sqlite_master WHERE name='cobros'").fetchone():
                     for (cid_,) in con.execute("SELECT id FROM cobros WHERE remito_id=?", (rid,)).fetchall():
@@ -258,28 +292,51 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                 did = con.execute("INSERT INTO cc_docs (tipo, persona, emision, vence, numero, total, obs, creado, sin_factura) VALUES ('cliente',?,?,?,NULL,?,?,?,1)",
                                   (persona, r["fecha"][:10], vdt.isoformat(), r["total"], f"REMITO N° {rid:04d}", core.ahora())).lastrowid
                 import cuentacorriente
+                aplicar_a_remito(con, persona, did)      # primero se descuenta el saldo a favor de este remito
                 cuentacorriente.aplicar_creditos(con, "cliente", persona)
                 con.execute("UPDATE remitos SET cc_doc_id=?, forma_pago='Cuenta corriente' WHERE id=?", (did, rid))
             else:
                 import ventas
+                total_r, did, credito = r["total"], None, 0.0
+                cli = con.execute("SELECT * FROM clientes WHERE id=?", (r["cliente_id"],)).fetchone()
+                persona = core.nombre_natural(cli) if cli else r["cliente_nombre"]
+                if a_favor_cliente(con, g.modulos, r) > 0.004:      # el cliente tiene saldo a favor: se descuenta primero, como dinero entregado
+                    deshacer()
+                    did = con.execute("INSERT INTO cc_docs (tipo, persona, emision, vence, numero, total, obs, creado, sin_factura) VALUES ('cliente',?,?,?,NULL,?,?,?,1)",
+                                      (persona, r["fecha"][:10], core.ahora()[:10], r["total"], f"REMITO N° {rid:04d}", core.ahora())).lastrowid
+                    credito = aplicar_a_remito(con, persona, did)
+                    total_r = round(r["total"] - credito, 2)
+                if total_r <= 0.004:      # el saldo a favor cubrió todo el remito
+                    con.execute("UPDATE remitos SET forma_pago='Saldo a favor', cc_doc_id=? WHERE id=?", (did, rid))
+                    return jsonify(ok=True, credito=credito)
                 forma = con.execute("SELECT * FROM stock_formas_pago WHERE id=?", (d.get("forma_id"),)).fetchone()
                 if not forma:
+                    if did:
+                        con.rollback()
                     return error("Elegí la forma de pago.")
                 cheque = None
                 if forma["pide_cheque"]:
                     cheque, msg = ventas.validar_cheque(d.get("cheque"))
                     if msg:
+                        con.rollback()
                         return error(msg)
                 m2, forma2, cheque2, msg = ventas.leer_extra(con, d, forma)
                 if msg:
+                    con.rollback()
                     return error(msg)
-                m1 = r["total"]
+                m1 = total_r
                 if forma2:
-                    if m2 >= r["total"] - 0.004:
+                    if m2 >= total_r - 0.004:
+                        con.rollback()
                         return error("El importe de la segunda forma de pago tiene que ser menor al total.")
-                    m1 = round(r["total"] - m2, 2)
+                    m1 = round(total_r - m2, 2)
                 etiqueta = f"{forma['nombre']} + {forma2['nombre']}" if forma2 else forma["nombre"]
-                deshacer()
+                if credito:
+                    etiqueta += " + Saldo a favor"
+                if not did:
+                    deshacer()
+                else:      # el resto de la deuda del remito se paga con la forma elegida
+                    con.execute("INSERT INTO cc_pagos (doc_id, fecha, monto, nota) VALUES (?,?,?,?)", (did, core.ahora()[:10], total_r, "Pago del remito"))
                 if "ventas" in g.modulos:      # el cobro entra a Ventas → Estadísticas (día, semana o mes) con su forma de pago
                     nota = f"Remito N° {rid:04d} · {r['cliente_nombre']}"
                     for fm, m, ch in ((forma, m1, cheque), (forma2, m2, cheque2)):
@@ -288,7 +345,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                                                (core.ahora(), None, m, fm["id"], fm["nombre"], nota, rid)).lastrowid
                             if ch:
                                 ventas.guardar_cheque(con, ch, fm["nombre"], m, "remito", cobro_id=cid_)
-                con.execute("UPDATE remitos SET forma_pago=? WHERE id=?", (etiqueta, rid))
+                con.execute("UPDATE remitos SET forma_pago=?, cc_doc_id=? WHERE id=?", (etiqueta, did, rid))
         return jsonify(ok=True)
 
     @app.route("/api/remitos/facturar", methods=["POST"])

@@ -213,10 +213,14 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         tipo = request.args.get("t") if request.args.get("t") in TIPOS else "cliente"
         with db() as con:
             docs = enriquecer(con.execute(SQL_DOCS + " WHERE d.tipo=?", (tipo,)).fetchall(), core.ahora()[:10])
+            ents = con.execute("SELECT persona, restante FROM cc_entregas WHERE tipo=?", (tipo,)).fetchall()
         por = {}
         for d in docs:
-            p = por.setdefault(d["persona"].lower(), dict(nombre=d["persona"], saldo=0))
+            p = por.setdefault(d["persona"].lower(), dict(nombre=d["persona"], saldo=0, a_favor=0))
             p["saldo"] = round(p["saldo"] + d["saldo"], 2)
+        for e in ents:
+            p = por.setdefault(e["persona"].lower(), dict(nombre=e["persona"], saldo=0, a_favor=0))
+            p["a_favor"] = round(p["a_favor"] + (e["restante"] or 0), 2)
         return jsonify(ok=True, personas=sorted(por.values(), key=lambda p: (p["saldo"] <= 0, p["nombre"].lower())))
 
     @app.route("/cuenta-corriente/estado.pdf")
@@ -228,6 +232,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         tipo = request.args.get("t") if request.args.get("t") in TIPOS else "cliente"
         elegidos = {" ".join(U(n).split()).lower() for n in request.args.getlist("n") if n.strip()}      # vacío = todos los deudores
         nombre = next(iter(elegidos)) if len(elegidos) == 1 else ""
+        modo = request.args.get("modo") if request.args.get("modo") in ("deudores", "todos", "favor") else "deudores"
         formato = request.args.get("formato") if request.args.get("formato") in ("resumen", "sin_desc", "completo") else "completo"
         desde, hasta = (request.args.get("desde") or "")[:10], (request.args.get("hasta") or "")[:10]
         for f in (desde, hasta):
@@ -257,7 +262,9 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             ee = [e for e in entregas if e["persona"].lower() == k]
             saldo = round(sum(d["saldo"] for d in dd), 2)
             a_favor = round(sum(e["restante"] for e in ee), 2)
-            if not elegidos and saldo <= 0.004:        # «todos los deudores»: solo quienes deben
+            if not elegidos and modo == "deudores" and saldo <= 0.004:        # «todos los deudores»: solo quienes deben
+                continue
+            if not elegidos and modo == "favor" and a_favor <= 0.004:         # «con saldo a favor»: solo quienes tienen crédito
                 continue
             bloques.append(dict(persona=nom, saldo=saldo, a_favor=a_favor, neto=round(saldo - a_favor, 2),
                                 total=round(sum(d["total"] for d in dd if d["estado"] != "sinfacturar"), 2), pagado=round(sum(d["pagado"] for d in dd if d["estado"] != "sinfacturar"), 2),
@@ -271,7 +278,7 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
         total = dict(saldo=round(sum(b["saldo"] for b in bloques), 2), a_favor=round(sum(b["a_favor"] for b in bloques), 2))
         total["neto"] = round(total["saldo"] - total["a_favor"], 2)
         cid = g.cuenta["id"]
-        pdf = comprobante_pdf.pdf_estado_cuenta(("Estado de cuenta · " + (bloques[0]["persona"] if len(bloques) == 1 else ("Deudores" if tipo == "cliente" else "Deudas con proveedores") if not elegidos else "Clientes seleccionados" if tipo == "cliente" else "Proveedores seleccionados")),
+        pdf = comprobante_pdf.pdf_estado_cuenta(("Estado de cuenta · " + (bloques[0]["persona"] if len(bloques) == 1 else (("Deudores" if modo == "deudores" else "Con saldo a favor" if modo == "favor" else "Todos los clientes") if tipo == "cliente" else ("Deudas con proveedores" if modo == "deudores" else "Con saldo a favor" if modo == "favor" else "Todos los proveedores")) if not elegidos else "Clientes seleccionados" if tipo == "cliente" else "Proveedores seleccionados")),
                                                 core.marca(cid)["nombre"], periodo, bloques, dict(pagado=T[2], entrega="Entrega de dinero" if tipo == "cliente" else "Pago a cuenta", abonar="abonar" if tipo == "cliente" else "pagar"),
                                                 logo_b64=core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or "", total_general=total if len(bloques) > 1 else None, formato=formato)
         return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": "inline; filename=estado_de_cuenta.pdf"})

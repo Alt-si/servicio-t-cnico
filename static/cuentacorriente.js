@@ -271,10 +271,10 @@ async function ccPdf(tipo, nombre) {
   const j = await api('/api/cc/personas?t=' + tipo), personas = j.ok ? j.personas : [], plural = tipo === 'cliente' ? 'clientes' : 'proveedores';
   const c = modal(`<h2>Estado de cuenta en PDF</h2><div id="pdf-err" class="msg error" style="display:none"></div>
     <label style="margin-top:0">A quién</label>
-    <select id="pdf-q"><option value="todos" ${nombre ? '' : 'selected'}>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</option><option value="elegir" ${nombre ? 'selected' : ''}>Elegir ${tipo === 'cliente' ? 'cliente' : 'proveedor'}…</option></select>
+    <select id="pdf-q"><option value="deudores" ${nombre ? '' : 'selected'}>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</option><option value="todos">Todos los ${plural} (con o sin deuda)</option><option value="favor">Solo ${plural} con saldo a favor</option><option value="elegir" ${nombre ? 'selected' : ''}>Elegir ${tipo === 'cliente' ? 'cliente' : 'proveedor'}…</option></select>
     <div id="pdf-lista" style="display:${nombre ? 'block' : 'none'};border:1px solid var(--bd);border-radius:8px;padding:6px 8px;margin:4px 0">
       <input id="pdf-buscar" placeholder="Buscar…" data-nomayus style="margin-bottom:6px">
-      <div style="max-height:190px;overflow:auto">${personas.map(p => `<label class="modulo pdf-p" data-n="${esc(p.nombre.toLowerCase())}"><input type="checkbox" value="${esc(p.nombre)}" ${p.nombre.toLowerCase() === (nombre || '').toLowerCase() ? 'checked' : ''}><span>${esc(p.nombre)} <span class="mut">· ${p.saldo > 0 ? 'debe $ ' + p.saldo.toLocaleString('es-AR') : 'sin deuda'}</span></span></label>`).join('') || '<span class="mut">No hay registros.</span>'}</div></div>
+      <div style="max-height:190px;overflow:auto">${personas.map(p => `<label class="modulo pdf-p" data-n="${esc(p.nombre.toLowerCase())}"><input type="checkbox" value="${esc(p.nombre)}" ${p.nombre.toLowerCase() === (nombre || '').toLowerCase() ? 'checked' : ''}><span>${esc(p.nombre)} <span class="mut">· ${p.saldo > 0 ? 'debe $ ' + p.saldo.toLocaleString('es-AR') : 'sin deuda'}${p.a_favor > 0 ? ' · a favor $ ' + p.a_favor.toLocaleString('es-AR') : ''}</span></span></label>`).join('') || '<span class="mut">No hay registros.</span>'}</div></div>
     <label>Formato</label>
     <select id="pdf-formato"><option value="resumen">Resumen: solo total, pagado y pendiente de cada ${tipo === 'cliente' ? 'cliente' : 'proveedor'}</option><option value="sin_desc">Detallado, sin descripción de los remitos</option><option value="completo">Detallado completo (con descripción)</option></select>
     <div class="grid"><div><label>Desde</label><input type="date" id="pdf-desde"></div><div><label>Hasta</label><input type="date" id="pdf-hasta"></div></div>
@@ -295,7 +295,8 @@ async function ccPdf(tipo, nombre) {
   c.querySelector('#pdf-no').onclick = cerrar;
   c.querySelector('#pdf-ok').onclick = async () => {
     const q = new URLSearchParams({t: tipo, desde: c.querySelector('#pdf-desde').value, hasta: c.querySelector('#pdf-hasta').value, formato: c.querySelector('#pdf-formato').value});
-    if (c.querySelector('#pdf-q').value === 'elegir') {
+    if (c.querySelector('#pdf-q').value !== 'elegir') q.set('modo', c.querySelector('#pdf-q').value);
+    else {
       const sel = [...c.querySelectorAll('#pdf-lista input[type=checkbox]:checked')].map(x => x.value);
       if (!sel.length) return err('Marcá al menos una persona.');
       sel.forEach(n => q.append('n', n));

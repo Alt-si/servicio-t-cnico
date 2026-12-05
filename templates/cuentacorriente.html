@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block cuerpo %}
 <div class="card">
-  <div class="row"><h1 style="margin:0">Cuenta corriente</h1><div class="der row"><a class="btn" href="{{ url_for('cuenta_corriente_csv', t=tipo) }}">Exportar a Excel (CSV)</a><button class="btn pri" onclick="ccNuevo('{{ tipo }}')">+ Nueva {{ 'venta a cuenta' if tipo == 'cliente' else 'compra a cuenta' }}</button></div></div>
+  <div class="row"><h1 style="margin:0">Cuenta corriente</h1><div class="der row"><button class="btn" onclick="ccPdf('{{ tipo }}', '')">Imprimir estado de cuenta (PDF)</button><a class="btn" href="{{ url_for('cuenta_corriente_csv', t=tipo) }}">Exportar a Excel (CSV)</a><button class="btn pri" onclick="ccNuevo('{{ tipo }}')">+ Nueva {{ 'venta a cuenta' if tipo == 'cliente' else 'compra a cuenta' }}</button></div></div>
   <div class="row" style="margin:12px 0">
     {% for k, n in (('cliente', 'Clientes (a cobrar)'), ('proveedor', 'Proveedores (a pagar)')) %}<a class="btn {{ 'pri' if tipo == k }}" href="?t={{ k }}">{{ n }}</a>{% endfor %}
   </div>

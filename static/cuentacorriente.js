@@ -262,3 +262,31 @@ async function ccEntregaEditar(id) {
   if (!j.ok) return aviso(j.error);
   ccEntrega(j.entrega.tipo, j.entrega.persona, j);
 }
+
+
+// ----- Estado de cuenta en PDF: de una persona o de todos los deudores, entre las fechas que se elijan
+function ccPdf(tipo, nombre) {
+  const c = modal(`<h2>Estado de cuenta en PDF</h2><div id="pdf-err" class="msg error" style="display:none"></div>
+    <label style="margin-top:0">Qué imprimir</label>
+    <select id="pdf-quien">${nombre ? `<option value="${esc(nombre)}">${esc(nombre)}</option>` : ''}<option value="" ${nombre ? '' : 'selected'}>${tipo === 'cliente' ? 'Todos los deudores' : 'Todas las deudas con proveedores'}</option></select>
+    <div class="grid"><div><label>Desde</label><input type="date" id="pdf-desde"></div><div><label>Hasta</label><input type="date" id="pdf-hasta"></div></div>
+    <div class="filtros" style="margin-top:6px">${[['Este mes', 'mes'], ['Mes anterior', 'ant'], ['Este año', 'anio'], ['Todo', 'todo']].map(([t, k]) => `<a class="btn" href="#" data-r="${k}">${t}</a>`).join('')}</div>
+    <p class="mut" style="font-size:12px">Se filtra por la fecha de emisión de cada registro y de cada entrega. Dejá las fechas vacías para imprimir todo.</p>
+    <div class="row" style="margin-top:12px"><button class="btn pri" id="pdf-ok">Generar PDF</button><button class="btn" id="pdf-no">Cancelar</button></div>`);
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  c.querySelectorAll('[data-r]').forEach(a => a.onclick = e => {
+    e.preventDefault(); const h = new Date(window.CC_HOY + 'T12:00:00'), k = a.dataset.r; let d = '', t = '';
+    if (k === 'mes') { d = iso(new Date(h.getFullYear(), h.getMonth(), 1)); t = iso(h); }
+    else if (k === 'ant') { d = iso(new Date(h.getFullYear(), h.getMonth() - 1, 1)); t = iso(new Date(h.getFullYear(), h.getMonth(), 0)); }
+    else if (k === 'anio') { d = iso(new Date(h.getFullYear(), 0, 1)); t = iso(h); }
+    c.querySelector('#pdf-desde').value = d; c.querySelector('#pdf-hasta').value = t;
+  });
+  c.querySelector('#pdf-no').onclick = cerrar;
+  c.querySelector('#pdf-ok').onclick = async () => {
+    const q = new URLSearchParams({t: tipo, n: c.querySelector('#pdf-quien').value, desde: c.querySelector('#pdf-desde').value, hasta: c.querySelector('#pdf-hasta').value});
+    const r = await fetch('/cuenta-corriente/estado.pdf?' + q);
+    if ((r.headers.get('content-type') || '').includes('pdf')) { window.open(URL.createObjectURL(await r.blob()), '_blank'); cerrar(); return; }
+    let m = 'No se pudo generar el PDF.'; try { m = (await r.json()).error || m; } catch (e) {}
+    const e = c.querySelector('#pdf-err'); e.textContent = m; e.style.display = 'block';
+  };
+}

@@ -160,6 +160,25 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
             nombres = nombres_de(con, tipo)
         resumen = dict(cantidad=len(todos), sinfacturar=sum(1 for f in todos if f["estado"] == "sinfacturar"), total=sum(f["total"] for f in todos if f["estado"] != "sinfacturar"), pagado=sum(f["pagado"] for f in todos if f["estado"] != "sinfacturar"),
                        pendiente=sum(f["saldo"] for f in todos if f["estado"] in ("pendiente", "vencido")), vencido=sum(f["saldo"] for f in todos if f["estado"] == "vencido"))
+        # La misma persona con varios registros (remitos, retiros…) se agrupa en una sola fila que se abre al tocarla
+        orden, por = [], {}
+        for f in filas:
+            k = f["persona"].lower()
+            if k not in por:
+                por[k] = []
+                orden.append(k)
+            por[k].append(f)
+        planas = []
+        for k in orden:
+            m = por[k]
+            if len(m) < 2:
+                planas += m
+                continue
+            planas.append(dict(_grupo=True, gid=f"g{len(planas)}", persona=m[0]["persona"], n=len(m), abierto=bool(q), total=round(sum(x["total"] for x in m if x["estado"] != "sinfacturar"), 2),
+                               pagado=round(sum(x["pagado"] for x in m if x["estado"] != "sinfacturar"), 2), saldo=round(sum(x["saldo"] for x in m), 2),
+                               vencido=round(sum(x["saldo"] for x in m if x["estado"] == "vencido"), 2)))
+            planas += [dict(x, gid=f"g{len(planas) - 1}", abierto=bool(q)) for x in m]
+        filas = planas
         return render_template("cuentacorriente.html", tipo=tipo, T=TIPOS[tipo], estado=estado, q=q, filas=filas, resumen=resumen,
                                nombres=nombres, con_stock="stock" in g.modulos, hoy=core.ahora()[:10], fmt_fecha=core.fmt_fecha)
 
@@ -185,6 +204,60 @@ def registrar(app, login_requerido, modulo_requerido, db, U, error):
                        sinfacturar=sum(1 for f in filas if f["estado"] == "sinfacturar"))
         return render_template("cc_ficha.html", tipo=tipo, T=TIPOS[tipo], nombre=nombre, filas=filas, entregas=entregas, resumen=resumen, nombres=nombres,
                                con_stock="stock" in g.modulos, hoy=core.ahora()[:10], fmt_fecha=core.fmt_fecha)
+
+    @app.route("/cuenta-corriente/estado.pdf")
+    @login_requerido
+    @modulo_requerido("cuentacorriente")
+    def cuenta_corriente_pdf():
+        """Estado de cuenta en PDF: de una persona o de todos los deudores, entre las fechas elegidas (por fecha de emisión / de entrega)."""
+        import comprobante_pdf
+        tipo = request.args.get("t") if request.args.get("t") in TIPOS else "cliente"
+        nombre = " ".join(U(request.args.get("n")).split())
+        desde, hasta = (request.args.get("desde") or "")[:10], (request.args.get("hasta") or "")[:10]
+        for f in (desde, hasta):
+            if f:
+                try:
+                    datetime.date.fromisoformat(f)
+                except ValueError:
+                    return error("Revisá las fechas.")
+        hoy = core.ahora()[:10]
+        with db() as con:
+            docs = enriquecer(con.execute(SQL_DOCS + " WHERE d.tipo=? ORDER BY d.emision, d.id", (tipo,)).fetchall(), hoy)
+            entregas = [dict(r) for r in con.execute("SELECT * FROM cc_entregas WHERE tipo=? ORDER BY fecha, id", (tipo,))]
+        en_rango = lambda f: (not desde or f[:10] >= desde) and (not hasta or f[:10] <= hasta)
+        docs = [d for d in docs if en_rango(d["emision"])]
+        entregas = [e for e in entregas if en_rango(e["fecha"])]
+        personas = {}
+        for d in docs:
+            personas.setdefault(d["persona"].lower(), d["persona"])
+        for e in entregas:
+            personas.setdefault(e["persona"].lower(), e["persona"])
+        if nombre:
+            personas = {k: v for k, v in personas.items() if k == nombre.lower()}
+        etiqueta = {"pagado": "Pagado", "vencido": "Vencido", "pendiente": "Pendiente", "sinfacturar": "Sin facturar"}
+        bloques = []
+        for k, nom in sorted(personas.items(), key=lambda kv: kv[1].lower()):
+            dd = [d for d in docs if d["persona"].lower() == k]
+            ee = [e for e in entregas if e["persona"].lower() == k]
+            saldo = round(sum(d["saldo"] for d in dd), 2)
+            a_favor = round(sum(e["restante"] for e in ee), 2)
+            if not nombre and saldo <= 0.004:        # «todos los deudores»: solo quienes deben
+                continue
+            bloques.append(dict(persona=nom, saldo=saldo, a_favor=a_favor, neto=round(saldo - a_favor, 2),
+                                docs=[dict(emision=core.fmt_fecha(d["emision"]), vence=core.fmt_fecha(d["vence"]), numero=d["numero"] or ("" if not d["sin_factura"] else ""),
+                                           obs=d["obs"] or "", total=d["total"], pagado=d["pagado"], saldo=d["saldo"], estado=etiqueta.get(d["estado"], d["estado"])) for d in dd],
+                                entregas=[dict(fecha=core.fmt_fecha(e["fecha"]), forma=e.get("forma"), monto=e["monto"], restante=e["restante"], nota=e.get("nota") or "") for e in ee]))
+        if not bloques:
+            return error("No hay datos para esas fechas.")
+        T = TIPOS[tipo]
+        periodo = "Período: " + (f"desde {core.fmt_fecha(desde)} " if desde else "desde el inicio ") + (f"hasta {core.fmt_fecha(hasta)}" if hasta else f"hasta hoy ({core.fmt_fecha(hoy)})")
+        total = dict(saldo=round(sum(b["saldo"] for b in bloques), 2), a_favor=round(sum(b["a_favor"] for b in bloques), 2))
+        total["neto"] = round(total["saldo"] - total["a_favor"], 2)
+        cid = g.cuenta["id"]
+        pdf = comprobante_pdf.pdf_estado_cuenta(("Estado de cuenta · " + (bloques[0]["persona"] if nombre else ("Deudores" if tipo == "cliente" else "Deudas con proveedores"))),
+                                                core.marca(cid)["nombre"], periodo, bloques, dict(pagado=T[2], entrega="Entrega de dinero" if tipo == "cliente" else "Pago a cuenta", abonar="abonar" if tipo == "cliente" else "pagar"),
+                                                logo_b64=core.leer_config(cid, "fact_logo") or core.leer_config(cid, "marca_logo") or "", total_general=None if nombre else total)
+        return Response(pdf, mimetype="application/pdf", headers={"Content-Disposition": "inline; filename=estado_de_cuenta.pdf"})
 
     @app.route("/cuenta-corriente/exportar.csv")
     @login_requerido

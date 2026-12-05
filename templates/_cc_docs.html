@@ -7,6 +7,8 @@
 .cc-tabla .obs-t.abierto{white-space:normal;word-break:break-word;overflow:visible}
 .cc-tabla td.acc{white-space:normal;min-width:84px;text-align:right}
 .cc-tabla td.acc .btn{display:block;width:100%;margin:0 0 4px;padding:3px 8px;font-size:12px}
+.cc-grupo{cursor:pointer;background:rgba(128,128,128,.16)}.cc-grupo:hover{background:rgba(128,128,128,.26)}.cc-flecha{display:inline-block;width:16px}
+.cc-hijo td:first-child{border-left:3px solid rgba(128,128,128,.45)}
 .cc-menu{position:relative}
 .cc-menu summary{list-style:none;cursor:pointer;display:inline-block;white-space:nowrap}
 .cc-menu summary::-webkit-details-marker{display:none}
@@ -20,14 +22,22 @@
 .cc-op a:hover,.cc-op button:hover{background:rgba(128,128,128,.32)}
 </style>
   <div class="tabla-wrap cc-tabla"><table><thead><tr><th>Estado</th><th>Emisión</th><th>Vencimiento</th><th>{{ T[4] }}</th><th>N° de factura</th><th style="text-align:right">Total</th><th style="text-align:right">{{ T[2] }}</th><th style="text-align:right">Saldo</th><th>Atraso</th><th>Qué retiró / servicio</th></tr></thead><tbody class="clientes">
-  {% for f in filas %}<tr class="{{ 'st-inactivo' if f.estado == 'pagado' }}">
+  {% for f in filas %}{% if f._grupo %}<tr class="cc-grupo" data-gid="{{ f.gid }}" onclick="ccGrupo(this)"><td colspan="5"><span class="cc-flecha">{{ '▾' if f.abierto else '▸' }}</span> <b>{{ f.persona }}</b> <span class="mut">· {{ f.n }} registros</span> <a href="{{ url_for('cuenta_corriente_ficha', t=tipo, n=f.persona) }}" onclick="event.stopPropagation()" style="font-size:12px;margin-left:8px">ver ficha</a></td>
+    <td style="text-align:right"><b>$ {{ f.total|monto_input or '0' }}</b></td><td style="text-align:right"><b>$ {{ f.pagado|monto_input or '0' }}</b></td><td style="text-align:right"><b>$ {{ f.saldo|monto_input or '0' }}</b></td><td colspan="2">{% if f.vencido %}<span class="mut" style="color:#b91c1c">vencido $ {{ f.vencido|monto_input }}</span>{% endif %}</td></tr>
+  {% else %}<tr class="{{ 'st-inactivo' if f.estado == 'pagado' }}{{ ' cc-hijo' if f.gid }}" {% if f.gid %}data-g="{{ f.gid }}"{% if not f.abierto %} style="display:none"{% endif %}{% endif %}>
     <td class="est" style="white-space:nowrap">{% if f.estado == 'vencido' %}<span class="pill"  style="background:#b91c1c;color:#fff">Vencido</span>{% elif f.estado == 'sinfacturar' %}<span class="pill"  style="background:#6b7280;color:#fff">Sin facturar</span>{% elif f.estado == 'pagado' %}<span class="pill"  style="background:#15803d;color:#fff">{{ T[3] }}</span>{% else %}<span class="pill"  style="background:#b45309;color:#fff">{{ T[1] }}</span>{% endif %} <details class="cc-menu" style="display:inline-block;vertical-align:middle"><summary class="cc-btn" title="Opciones">▾</summary><div class="cc-op">{% if f.estado == 'sinfacturar' %}<button type="button" onclick="ccFactura({{ f.id }}, '{{ tipo }}')">Cargar factura</button> {% elif f.estado != 'pagado' %}{% if f.sin_factura %}{% if tipo == 'cliente' and 'facturacion' in g.modulos %}<a href="{{ url_for('cc_facturar', did=f.id) }}" title="El cliente pidió la factura">Facturar</a> {% else %}<button type="button" onclick="ccFactura({{ f.id }}, '{{ tipo }}')" title="El cliente pidió la factura">Poner factura</button> {% endif %}{% endif %}<button type="button" onclick="ccPago({{ f.id }}, '{{ tipo }}')">{{ 'Cobrar' if tipo == 'cliente' else 'Pagar' }}</button> {% endif %}<button type="button" onclick="ccVer({{ f.id }}, '{{ tipo }}')">Detalle</button></div></details></td>
     <td>{{ fmt_fecha(f.emision) }}</td><td>{{ fmt_fecha(f.vence) }}</td><td>{% if enlace_ficha %}<a href="{{ url_for('cuenta_corriente_ficha', t=tipo, n=f.persona) }}">{{ f.persona }}</a>{% else %}{{ f.persona }}{% endif %}</td><td>{% if f.numero %}{{ f.numero }}{% elif f.sin_factura %}<span class="mut">SIN FACTURA</span>{% endif %}</td>
     <td style="text-align:right">$ {{ f.total|monto_input }}</td><td style="text-align:right">$ {{ f.pagado|monto_input or '0' }}</td><td style="text-align:right"><b>$ {{ f.saldo|monto_input or '0' }}</b></td>
-    <td>{{ (f.atraso ~ ' días') if f.atraso else '' }}</td><td class="obs">{% if f.obs %}<div class="obs-t" onclick="this.classList.toggle('abierto')" title="Tocá para ver todo el texto">{{ f.obs }}</div>{% endif %}</td></tr>
+    <td>{{ (f.atraso ~ ' días') if f.atraso else '' }}</td><td class="obs">{% if f.obs %}<div class="obs-t" onclick="this.classList.toggle('abierto')" title="Tocá para ver todo el texto">{{ f.obs }}</div>{% endif %}</td></tr>{% endif %}
   {% else %}<tr><td colspan="10" class="mut">No hay registros para mostrar.</td></tr>{% endfor %}</tbody></table></div>
 
 <script>
+function ccGrupo(tr) {      // abre o cierra los remitos / retiros de una misma persona
+  const g = tr.dataset.gid, abrir = [...document.querySelectorAll('tr[data-g="' + g + '"]')];
+  const cerrado = abrir.length && abrir[0].style.display === 'none';
+  abrir.forEach(r => r.style.display = cerrado ? '' : 'none');
+  tr.querySelector('.cc-flecha').textContent = cerrado ? '▾' : '▸';
+}
 (function () {
   if (window.__ccMenu) return; window.__ccMenu = true;
   // El menú del estado se muestra flotando (la tabla tiene scroll y lo recortaría)

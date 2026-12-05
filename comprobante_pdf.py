@@ -202,3 +202,53 @@ def pdf_presupuesto(p, items, pd, logo_b64=""):
     SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=40 * mm,
                       title=f"Presupuesto {p['id']:04d}", author="").build(story, onFirstPage=pie, onLaterPages=pie)
     return buf.getvalue()
+
+
+def pdf_estado_cuenta(titulo, comercio, periodo, bloques, textos, logo_b64="", total_general=None):
+    """Estado de cuenta: por cada persona sus retiros/facturas (total, pagado, saldo), sus entregas de dinero y el cierre; al final el saldo total.
+    bloques: [{persona, docs:[{emision, vence, numero, obs, total, pagado, saldo, estado}], entregas:[{fecha, forma, monto, restante, nota}], saldo, a_favor, neto}]"""
+    story = []
+    logo = _logo(logo_b64, alto=18 * mm)
+    cab = [[logo or _p(comercio, GRANDE), [_p(titulo, ParagraphStyle("tit", parent=DER, fontName="Helvetica-Bold", fontSize=14, leading=17)), _p(periodo, DER)]]]
+    story.append(Table(cab, colWidths=[ANCHO * 0.5, ANCHO * 0.5], style=[("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(Spacer(1, 10))
+    peq = ParagraphStyle("pq", parent=NORMAL, fontSize=8.5, leading=10.5)
+    pqd = ParagraphStyle("pqd", parent=peq, alignment=2)
+    gris = colors.HexColor("#e5e7eb")
+    for b in bloques:
+        story.append(_p(b["persona"], ParagraphStyle("pn", parent=GRANDE, fontSize=12, leading=15)))
+        story.append(Spacer(1, 3))
+        filas = [[_p(h, ParagraphStyle("h", parent=peq, fontName="Helvetica-Bold", alignment=2 if i >= 4 else 0)) for i, h in enumerate(("Fecha", "Vence", "N° / Estado", "Detalle", "Total", textos["pagado"], "Saldo"))]]
+        for d in b["docs"]:
+            filas.append([_p(d["emision"], peq), _p(d["vence"], peq), _p((d["numero"] or "S/FACTURA") + f" · {d['estado']}", peq), _p(d["obs"] or "", peq),
+                          _p(_monto(d["total"]), pqd), _p(_monto(d["pagado"]), pqd), _p(_monto(d["saldo"]), pqd)])
+        cw = [20 * mm, 20 * mm, 24 * mm, ANCHO - 20 * mm * 2 - 24 * mm - 66 * mm, 22 * mm, 22 * mm, 22 * mm]
+        story.append(Table(filas, colWidths=cw, repeatRows=1, style=[("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9ca3af")), ("BACKGROUND", (0, 0), (-1, 0), gris),
+                                                                    ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        if b["entregas"]:
+            story.append(Spacer(1, 5))
+            fe = [[_p(h, ParagraphStyle("h2", parent=peq, fontName="Helvetica-Bold", alignment=2 if i >= 2 else 0)) for i, h in enumerate(("Fecha", textos["entrega"] + " · modo", "Importe", "Aplicado", "A favor"))]]
+            for e in b["entregas"]:
+                fe.append([_p(e["fecha"], peq), _p((e["forma"] or "—") + (f" · {e['nota']}" if e["nota"] else ""), peq), _p(_monto(e["monto"]), pqd), _p(_monto(e["monto"] - e["restante"]), pqd), _p(_monto(e["restante"]), pqd)])
+            story.append(Table(fe, colWidths=[20 * mm, ANCHO - 20 * mm - 66 * mm, 22 * mm, 22 * mm, 22 * mm], repeatRows=1,
+                               style=[("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9ca3af")), ("BACKGROUND", (0, 0), (-1, 0), gris), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+        story.append(Spacer(1, 5))
+        cierre = [[_p(f"Saldo {textos['abonar']}", ParagraphStyle("cl", parent=NORMAL, alignment=2)), _p(_monto(b["saldo"]), ParagraphStyle("cv", parent=NEGRITA, alignment=2))],
+                  [_p(f"{textos['entrega']} a favor", ParagraphStyle("cl2", parent=NORMAL, alignment=2)), _p(_monto(b["a_favor"]), ParagraphStyle("cv2", parent=NORMAL, alignment=2))],
+                  [_p("Saldo final" if b["neto"] >= 0 else "Saldo a favor del cliente", ParagraphStyle("cl3", parent=NEGRITA, alignment=2)),
+                   _p(_monto(abs(b["neto"])), ParagraphStyle("cv3", parent=NEGRITA, fontSize=11.5, alignment=2))]]
+        story.append(Table(cierre, colWidths=[ANCHO - 40 * mm, 40 * mm], style=[("LINEABOVE", (0, 2), (-1, 2), 0.6, colors.black), ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+        story.append(Spacer(1, 16))
+    if total_general is not None:
+        story.append(Table([[_p(f"SALDO TOTAL ({len(bloques)} {'persona' if len(bloques) == 1 else 'personas'})", ParagraphStyle("tg", parent=NEGRITA, fontSize=11.5)),
+                             _p(_monto(total_general["saldo"]), ParagraphStyle("tgv", parent=NEGRITA, fontSize=11.5, alignment=2))],
+                            [_p(f"{textos['entrega']} a favor (total)", NORMAL), _p(_monto(total_general["a_favor"]), DER)],
+                            [_p("TOTAL A " + textos["abonar"].upper(), ParagraphStyle("tg2", parent=NEGRITA, fontSize=13, leading=16)), _p(_monto(total_general["neto"]), ParagraphStyle("tgv2", parent=NEGRITA, fontSize=13, leading=16, alignment=2))]],
+                           colWidths=[ANCHO - 50 * mm, 50 * mm], style=[("BOX", (0, 0), (-1, -1), 0.8, colors.black), ("BACKGROUND", (0, 2), (-1, 2), gris), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+
+    def pie(canvas, doc):
+        canvas.saveState(); canvas.setFont("Helvetica", 8); canvas.setFillColor(colors.HexColor("#6b7280"))
+        canvas.drawRightString(A4[0] - 15 * mm, 10 * mm, f"{comercio} · página {doc.page}"); canvas.restoreState()
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=16 * mm, title=titulo, author="").build(story, onFirstPage=pie, onLaterPages=pie)
+    return buf.getvalue()
